@@ -246,7 +246,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
                 if (selected && selected !== p.square) onSquareClick(p.square);
               }}
             >
-              <img src={`/pieces/cburnett/${p.color}${p.type.toUpperCase()}.svg`} alt={`${p.color}${p.type}`} draggable={false} />
+              <img src={`${import.meta.env.BASE_URL}pieces/cburnett/${p.color}${p.type.toUpperCase()}.svg`} alt={`${p.color}${p.type}`} draggable={false} />
               {mated && <span key={fx!.key} className="mate-x">#</span>}
             </div>
           );
@@ -320,7 +320,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
                     onMove?.(from, to, t);
                   }}
                 >
-                  <img src={`/pieces/cburnett/${promo.color}${t.toUpperCase()}.svg`} alt={t} />
+                  <img src={`${import.meta.env.BASE_URL}pieces/cburnett/${promo.color}${t.toUpperCase()}.svg`} alt={t} />
                 </button>
               ))}
             </div>

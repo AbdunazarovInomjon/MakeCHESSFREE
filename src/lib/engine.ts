@@ -33,7 +33,7 @@ interface Job {
   cancelled: boolean;
 }
 
-const ENGINE_URL = "/engine/stockfish-19-lite-single.js";
+const ENGINE_URL = `${import.meta.env.BASE_URL}engine/stockfish-19-lite-single.js`;
 
 export class Engine {
   private worker: Worker;

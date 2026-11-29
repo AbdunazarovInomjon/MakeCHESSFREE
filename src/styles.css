@@ -1396,3 +1396,12 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+.demo-note {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(245, 181, 68, 0.12);
+  border: 1px solid rgba(245, 181, 68, 0.35);
+  color: var(--text);
+}

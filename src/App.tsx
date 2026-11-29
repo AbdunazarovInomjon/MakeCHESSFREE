@@ -40,6 +40,15 @@ function save(k: string, v: unknown) {
   }
 }
 
+const DEMO = import.meta.env.VITE_DEMO === "1";
+const SAMPLE_PGN = `[Event "Paris"]
+[Date "1858.??.??"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
+
 export default function App() {
   const [game, setGame] = useState<GameData>(() => emptyGame());
   const [gameKey, setGameKey] = useState("empty");
@@ -232,6 +241,16 @@ export default function App() {
     setMe(null);
   }
 
+  // Static preview build: open with a famous sample game already loaded.
+  const demoLoaded = useRef(false);
+  useEffect(() => {
+    if (DEMO && !demoLoaded.current) {
+      demoLoaded.current = true;
+      loadPgn(SAMPLE_PGN);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ---- derived view data ----
   const current = ply > 0 ? line[ply - 1] : null;
   const curReview = review && ply > 0 && ply - 1 < divergeAt ? review.moves[ply - 1] : null;
@@ -343,7 +362,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="logo">
-            <img src="/pieces/cburnett/wR.svg" alt="" />
+            <img src={`${import.meta.env.BASE_URL}pieces/cburnett/wR.svg`} alt="" />
           </span>
           <span className="brand-name">Rookwise</span>
           <span className="brand-tag">game review · engine · coach</span>
@@ -368,6 +387,11 @@ export default function App() {
         </div>
       </header>
 
+      {DEMO && (
+        <p className="demo-note">
+          Preview version with a sample game (Morphy's Opera Game, 1858). Use ▶ or the arrow keys to step through it, or paste your own PGN under Games. Chess.com and Lichess import and Coach Rook work in the full app you run locally.
+        </p>
+      )}
       <main className="layout">
         <section className="board-col">
           <PlayerBar side={top} />
