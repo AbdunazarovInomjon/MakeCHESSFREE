@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatScore, winPercent, type Score } from "../lib/engine";
 import type { MoveRec } from "../lib/game";
 import { CLASS_INFO, CLASS_ORDER, type Classification, type GameReview } from "../lib/review";
@@ -135,9 +135,24 @@ function remember(key: string, v?: string) {
   return v ?? "";
 }
 
-export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string) => void }) {
-  const [source, setSource] = useState<"chesscom" | "lichess" | "pgn">(() => (remember("rookwise.source") as any) || "chesscom");
-  const [user, setUser] = useState(() => remember("rookwise.user"));
+export interface LoadMeta {
+  source: "chesscom" | "lichess" | "pgn";
+  key?: string;
+  url?: string;
+  date?: number;
+  timeClass?: string;
+}
+
+export function ImportPanel({
+  onLoad,
+  fixed,
+}: {
+  onLoad: (pgn: string, meUser?: string, meta?: LoadMeta) => void;
+  /** Show the games of one saved account (no source switch or username box). */
+  fixed?: { source: "chesscom" | "lichess"; username: string };
+}) {
+  const [source, setSource] = useState<"chesscom" | "lichess" | "pgn">(() => fixed?.source ?? ((remember("rookwise.source") as any) || "chesscom"));
+  const [user, setUser] = useState(() => fixed?.username ?? remember("rookwise.user"));
   const [games, setGames] = useState<GameSummary[]>([]);
   const [archives, setArchives] = useState<string[]>([]);
   const [archiveIdx, setArchiveIdx] = useState(-1);
@@ -148,8 +163,10 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
   async function fetchGames(idx?: number) {
     setError("");
     setLoading(true);
-    remember("rookwise.user", user);
-    remember("rookwise.source", source);
+    if (!fixed) {
+      remember("rookwise.user", user);
+      remember("rookwise.source", source);
+    }
     try {
       if (source === "chesscom") {
         let list = archives;
@@ -179,6 +196,11 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
     }
   }
 
+  useEffect(() => {
+    if (fixed) void fetchGames();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fixed?.source, fixed?.username]);
+
   const monthLabel = useMemo(() => {
     const a = archives[archiveIdx];
     if (!a) return "";
@@ -188,6 +210,7 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
 
   return (
     <div className="import">
+      {!fixed && (
       <div className="seg">
         {(["chesscom", "lichess", "pgn"] as const).map((s) => (
           <button
@@ -204,15 +227,17 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
           </button>
         ))}
       </div>
+      )}
       {source === "pgn" ? (
         <div className="pgn-box">
           <textarea value={pgn} onChange={(e) => setPgn(e.target.value)} placeholder="Paste a PGN here…" rows={8} />
-          <button className="primary" disabled={!pgn.trim()} onClick={() => onLoad(pgn)}>
+          <button className="primary" disabled={!pgn.trim()} onClick={() => onLoad(pgn, undefined, { source: "pgn" })}>
             Load PGN
           </button>
         </div>
       ) : (
         <>
+          {!fixed && (
           <form
             className="user-form"
             onSubmit={(e) => {
@@ -225,6 +250,8 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
               {loading ? "Loading…" : "Find games"}
             </button>
           </form>
+          )}
+          {fixed && loading && <p className="muted">Loading games from {fixed.source === "chesscom" ? "Chess.com" : "Lichess"}…</p>}
           {source === "chesscom" && archives.length > 0 && (
             <div className="month-nav">
               <button disabled={archiveIdx <= 0 || loading} onClick={() => void fetchGames(archiveIdx - 1)}>
@@ -247,7 +274,7 @@ export function ImportPanel({ onLoad }: { onLoad: (pgn: string, meUser?: string)
           const won = (iAmWhite && g.result === "1-0") || (iAmBlack && g.result === "0-1");
           const lost = (iAmWhite && g.result === "0-1") || (iAmBlack && g.result === "1-0");
           return (
-            <button key={g.id} className="game-card" onClick={() => onLoad(g.pgn, user.trim())}>
+            <button key={g.id} className="game-card" onClick={() => onLoad(g.pgn, user.trim(), { source: g.source, key: `${g.source}:${g.id}`, url: g.url, date: g.date, timeClass: g.timeClass })}>
               <span className={`result ${won ? "won" : lost ? "lost" : "drawn"}`}>{won ? "W" : lost ? "L" : "½"}</span>
               <span className="players">
                 <span>

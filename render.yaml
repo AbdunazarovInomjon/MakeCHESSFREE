@@ -16,3 +16,13 @@ services:
         value: claude-opus-5-5
       - key: TEACHER_RATE_LIMIT
         value: "30"
+      - key: DATABASE_URL # user accounts, saved usernames and review stats
+        fromDatabase:
+          name: rookwise-db
+          property: connectionString
+
+databases:
+  - name: rookwise-db
+    plan: free
+    databaseName: rookwise
+    user: rookwise

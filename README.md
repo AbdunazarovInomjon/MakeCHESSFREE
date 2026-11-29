@@ -10,6 +10,8 @@ An open-source chess game review app. Import your games from Chess.com or Liches
 - **Move animations**: sparkle burst for brilliant moves, ring pulse for great moves, board shake and crack for blunders, and a full checkmate sequence (the mated king topples, the winning king glows, confetti and a banner). Sounds are synthesized in the browser. All effects respect `prefers-reduced-motion`.
 - **Import games** through the official public APIs: Chess.com (`api.chess.com/pub/player/{user}/games/archives`, browse month by month) and Lichess (`lichess.org/api/games/user/{user}`). You can also paste any PGN.
 - **AI teacher ("Coach Rook")**: explains the selected move using the engine's data, summarizes the game's key lessons, and answers free questions about the position. Uses the Claude API (default model `claude-opus-5-5`).
+- **Accounts and a home page**: sign up with email and password, then save your Chess.com, Lichess or PGN player names. Only the usernames are stored; games are fetched from the sites when you pick one to analyse.
+- **Player report per account**: every game you review is summarised (accuracy by phase, quiet vs sharp positions, missed and allowed tactics, conversion of winning positions, results and accuracy per opening, biggest mistakes). The report page shows these stats with improvement tips, and Coach Rook can write a personal training plan from them.
 - **Explore variations**: play your own moves from any position. The engine follows along, and "Back to game" returns to the original game.
 
 ## Getting started
@@ -38,6 +40,16 @@ The repo includes a `render.yaml`, so Render can host the whole app (website, en
 3. When asked, paste your `ANTHROPIC_API_KEY`. It stays on the server and never reaches visitors' browsers.
 4. Click **Apply**. After a few minutes the site is live at `https://rookwise-xxxx.onrender.com`.
 
+#### Database for accounts
+
+Accounts, saved usernames and review stats need a Postgres database (`DATABASE_URL`). A Blueprint deploy creates one (`rookwise-db`) and connects it for you. If you created the web service by hand instead:
+
+1. In Render, click **New → Postgres**, give it a name, pick the **Free** plan and click **Create Database**.
+2. When it is ready, copy its **Internal Database URL** (same region as the web service).
+3. Open your `rookwise` web service → **Environment** → **Add Environment Variable**: key `DATABASE_URL`, value the URL you copied. Save; Render redeploys.
+
+The tables are created automatically on first start. Without `DATABASE_URL` the server keeps data in `data/dev-db.json`, which is fine locally but is wiped whenever a Render instance restarts. Render's free Postgres expires after 30 days unless upgraded; any other Postgres (for example Neon or Supabase) works too, just paste its connection string as `DATABASE_URL`.
+
 Render redeploys automatically on every push to `main`. On the free plan the site sleeps when idle and takes ~30 seconds to wake up on the first visit. The coach is limited to `TEACHER_RATE_LIMIT` questions per visitor per hour (30 by default) to protect your API budget.
 
 ### Environment variables
@@ -48,6 +60,7 @@ Render redeploys automatically on every push to `main`. On the free plan the sit
 | `TEACHER_MODEL` | `claude-opus-5-5` | Claude model used by the teacher. |
 | `TEACHER_EFFORT` | `medium` | `low`, `medium` or `high`. Lower is faster and cheaper. |
 | `TEACHER_RATE_LIMIT` | `30` | Coach requests allowed per visitor per hour. |
+| `DATABASE_URL` | (none) | Postgres connection string for accounts and reports. Without it a local JSON file is used. |
 | `PORT` | `8787` | API/production server port. |
 
 The teacher request enables the API's server-side fallback (`fallbacks: "default"`), so if a safety classifier declines a request it is retried on a suitable fallback model automatically.

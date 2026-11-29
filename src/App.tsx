@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Board, { type Arrow, type BoardFx } from "./components/Board";
-import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary } from "./components/Panels";
+import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary, type LoadMeta } from "./components/Panels";
+import { AuthView, HomeView, ReportView } from "./components/Home";
+import { api, type AppUser, type SavedAccount } from "./lib/api";
+import { summarizeGame } from "./lib/profile";
 import Teacher from "./components/Teacher";
 import Badge from "./components/Badge";
 import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type EngineResult, type Score } from "./lib/engine";
@@ -9,6 +12,26 @@ import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
 import { isMuted, setMuted, sounds } from "./lib/sounds";
 
 type Tab = "games" | "review" | "coach";
+type View = { name: "analyze" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
+
+function parseHash(): View {
+  const h = window.location.hash.replace(/^#\/?/, "");
+  if (h === "home") return { name: "home" };
+  if (h === "login") return { name: "login" };
+  if (h === "signup") return { name: "signup" };
+  const m = h.match(/^report\/([a-f0-9]+)$/);
+  if (m) return { name: "report", id: m[1] };
+  return { name: "analyze" };
+}
+function go(v: View) {
+  window.location.hash = v.name === "analyze" ? "/" : v.name === "report" ? `/report/${v.id}` : `/${v.name}`;
+}
+function hashStr(s: string) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+type SaveTarget = { game: GameData; accountId: string; color: "w" | "b"; meta: LoadMeta };
 
 type EngineRef = { current: (Engine & { flavor?: EngineFlavor }) | null };
 /** Return the engine in `ref`, replacing it if it runs a different flavor. */
@@ -87,6 +110,38 @@ export default function App() {
   const [fx, setFx] = useState<BoardFx | null>(null);
   const [tab, setTab] = useState<Tab>("games");
   const [loadError, setLoadError] = useState("");
+  const [view, setView] = useState<View>(() => parseHash());
+  const [user, setUser] = useState<AppUser | null | undefined>(undefined);
+  const [accounts, setAccounts] = useState<SavedAccount[]>([]);
+  const [saveNote, setSaveNote] = useState("");
+  const saveTarget = useRef<SaveTarget | null>(null);
+
+  useEffect(() => {
+    const on = () => setView(parseHash());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const reloadAccounts = useCallback(async () => {
+    try {
+      setAccounts((await api.accounts()).accounts);
+    } catch {
+      setAccounts([]);
+    }
+  }, []);
+  useEffect(() => {
+    if (DEMO) return void setUser(null);
+    api
+      .me()
+      .then((r) => {
+        setUser(r.user);
+        if (r.user) void reloadAccounts();
+      })
+      .catch(() => setUser(null));
+  }, [reloadAccounts]);
+  // The home and report pages need an account.
+  useEffect(() => {
+    if (user === null && (view.name === "home" || view.name === "report")) go({ name: "login" });
+  }, [user, view]);
 
   const liveEngine = useRef<Engine | null>(null);
   const reviewEngine = useRef<Engine | null>(null);
@@ -247,10 +302,23 @@ export default function App() {
       if (signal.cancelled || !r) return;
       setReview(r);
       setProgress(null);
+      const t = saveTarget.current;
+      if (t && t.game === g) {
+        const key = t.meta.key ?? `pgn:${hashStr(`${g.headers.White}|${g.headers.Black}|${g.headers.Date}|${g.moves.map((m) => m.uci).join("")}`)}`;
+        const summary = summarizeGame(g.moves, r, g.headers, t.color, { key, url: t.meta.url, date: t.meta.date, timeClass: t.meta.timeClass });
+        const acc = accounts.find((a) => a.id === t.accountId);
+        api
+          .saveAnalysis(t.accountId, summary)
+          .then(() => {
+            setSaveNote(`Saved to ${acc?.username ?? "your"} report.`);
+            void reloadAccounts();
+          })
+          .catch((e) => setSaveNote(`Couldn't save this review: ${e instanceof Error ? e.message : e}`));
+      }
     });
   }
 
-  function loadPgn(pgn: string, user?: string) {
+  function loadPgn(pgn: string, user?: string, meta?: LoadMeta & { accountId?: string; color?: "w" | "b" }) {
     try {
       const g = parsePgn(pgn);
       if (!g.moves.length) throw new Error("That PGN has no moves.");
@@ -261,12 +329,21 @@ export default function App() {
       setPly(0);
       setFx(null);
       const mine = user ? (g.headers.White?.toLowerCase() === user.toLowerCase() ? "w" : g.headers.Black?.toLowerCase() === user.toLowerCase() ? "b" : null) : null;
-      setMe(mine);
-      setOrientation(mine ?? "w");
+      const myColor = meta?.color ?? mine;
+      setMe(myColor);
+      setOrientation(myColor ?? "w");
+      // Remember which saved account this review should count for.
+      const acc = meta?.accountId
+        ? accounts.find((a) => a.id === meta.accountId)
+        : user && meta
+          ? accounts.find((a) => a.source === meta.source && a.username.toLowerCase() === user.toLowerCase())
+          : undefined;
+      saveTarget.current = acc && myColor && meta ? { game: g, accountId: acc.id, color: myColor, meta } : null;
+      setSaveNote(acc && !myColor ? `Couldn't tell which side ${acc.username} played, so this game won't be added to the report.` : "");
       // Pick engine settings that suit the player's rating.
       let pickedFlavor: EngineFlavor | undefined;
       const elos = [g.headers.WhiteElo, g.headers.BlackElo].map((x) => parseInt(x ?? "", 10)).filter((x) => x > 0);
-      const myElo = mine ? parseInt(g.headers[mine === "w" ? "WhiteElo" : "BlackElo"] ?? "", 10) : NaN;
+      const myElo = myColor ? parseInt(g.headers[myColor === "w" ? "WhiteElo" : "BlackElo"] ?? "", 10) : NaN;
       const elo = myElo > 0 ? myElo : elos.length ? Math.round(elos.reduce((a, b) => a + b, 0) / elos.length) : NaN;
       if (elo > 0) {
         const pick = elo < 1200 ? { f: "lite" as const, d: 12 } : elo < 1800 ? { f: "lite" as const, d: 14 } : elo < 2300 ? { f: "lite" as const, d: 16 } : { f: "full" as const, d: 16 };
@@ -283,9 +360,11 @@ export default function App() {
     }
   }
 
-  function newBoard() {
+  function newBoard(fenStart?: string) {
     reviewSignal.current.cancelled = true;
-    const g = emptyGame();
+    saveTarget.current = null;
+    setSaveNote("");
+    const g = emptyGame(fenStart);
     setGame(g);
     setGameKey(`empty-${Date.now()}`);
     setLine([]);
@@ -431,6 +510,10 @@ export default function App() {
           <span className="brand-name">Rookwise</span>
           <span className="brand-tag">game review · engine · coach</span>
         </div>
+        <nav className="top-nav">
+          <a href="#/" className={view.name === "analyze" ? "on" : ""}>Analyze</a>
+          {user && <a href="#/home" className={view.name === "home" || view.name === "report" ? "on" : ""}>My home</a>}
+        </nav>
         <div className="top-controls">
           <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Board theme">
             <option value="vintage">Vintage</option>
@@ -453,6 +536,27 @@ export default function App() {
           >
             {muted ? "🔇" : "🔊"}
           </button>
+          {!DEMO &&
+            (user ? (
+              <button
+                className="ghost small-btn"
+                title={user.email}
+                onClick={() =>
+                  void api.logout().finally(() => {
+                    setUser(null);
+                    setAccounts([]);
+                    saveTarget.current = null;
+                    go({ name: "analyze" });
+                  })
+                }
+              >
+                Sign out
+              </button>
+            ) : (
+              <a className="btn-link" href="#/login">
+                Sign in
+              </a>
+            ))}
         </div>
       </header>
 
@@ -461,7 +565,42 @@ export default function App() {
           Preview version with a sample game (Morphy's Opera Game, 1858). Use ▶ or the arrow keys to step through it, or paste your own PGN under Games. Chess.com and Lichess import and Coach Rook work in the full app you run locally.
         </p>
       )}
-      <main className="layout">
+      {view.name === "login" || view.name === "signup" ? (
+        <AuthView
+          key={view.name}
+          initial={view.name}
+          onDone={(u) => {
+            setUser(u);
+            void reloadAccounts();
+            go({ name: "home" });
+          }}
+        />
+      ) : view.name === "home" && user ? (
+        <HomeView
+          user={user}
+          accounts={accounts}
+          reloadAccounts={reloadAccounts}
+          onReport={(id) => go({ name: "report", id })}
+          onAnalyze={(pgn, u, meta) => {
+            go({ name: "analyze" });
+            loadPgn(pgn, u, meta);
+          }}
+        />
+      ) : view.name === "report" && user ? (
+        <ReportView
+          accountId={view.id}
+          onBack={() => go({ name: "home" })}
+          onOpenFen={(f) => {
+            go({ name: "analyze" });
+            newBoard(f);
+            setOrientation(f.split(" ")[1] === "b" ? "b" : "w");
+            setEngineNote("Position from your report. Press 💡 Best move to see what you should have played.");
+            setTab("review");
+            window.scrollTo(0, 0);
+          }}
+        />
+      ) : null}
+      <main className="layout" hidden={view.name !== "analyze"}>
         <section className="board-col">
           <PlayerBar side={top} />
           <div className="board-row">
@@ -595,8 +734,11 @@ export default function App() {
 
           <div className="tab-body" hidden={tab !== "games"}>
             <ImportPanel onLoad={loadPgn} />
+            {user && accounts.length > 0 && (
+              <p className="muted small">Games from your saved accounts are added to their report after the review. <a href="#/home">Your home page</a></p>
+            )}
             {loadError && <p className="error">{loadError}</p>}
-            <button className="ghost" onClick={newBoard}>
+            <button className="ghost" onClick={() => newBoard()}>
               New empty board
             </button>
           </div>
@@ -610,6 +752,7 @@ export default function App() {
                 </div>
               </div>
             )}
+            {saveNote && <p className="save-note">{saveNote}</p>}
             {review && <ReviewSummary review={review} white={whiteName} black={blackName} />}
             {review && <EvalGraph review={review} ply={Math.min(ply, divergeAt)} onSelect={(p) => {
                   setLine(game.moves);
