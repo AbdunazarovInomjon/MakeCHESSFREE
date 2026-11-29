@@ -9,8 +9,8 @@ import { ClassIcon } from "./components/Badge";
 import { Avatar, GameSummaryCard, type PlayerInfo } from "./components/ReviewPanel";
 import { fetchAvatar, sourceFromHeaders } from "./lib/avatars";
 import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type EngineResult, type Score } from "./lib/engine";
-import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
-import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
+import { emptyGame, gameStatus, kingSquare, legalCount, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
+import { CLASS_INFO, classifyMove, positionFromResult, reviewGame, type GameReview, type MoveReview } from "./lib/review";
 import { isMuted, setMuted, sounds } from "./lib/sounds";
 
 type Tab = "games" | "review" | "coach";
@@ -117,6 +117,11 @@ export default function App() {
   const [avatars, setAvatars] = useState<{ w: string | null; b: string | null }>({ w: null, b: null });
   const [explainReq, setExplainReq] = useState(0);
   const [autoplay, setAutoplay] = useState(false);
+  const [varClass, setVarClass] = useState<Record<string, MoveReview>>({});
+  const liveCache = useRef(new Map<string, EngineResult>());
+  const classDepth = Math.min(depth, 16);
+  const [engineOpen, setEngineOpen] = useState(() => load("rookwise.engineOpen", true));
+  useEffect(() => save("rookwise.engineOpen", engineOpen), [engineOpen]);
   const [user, setUser] = useState<AppUser | null | undefined>(undefined);
   const [accounts, setAccounts] = useState<SavedAccount[]>([]);
   const [saveNote, setSaveNote] = useState("");
@@ -176,12 +181,21 @@ export default function App() {
     const eng = getEngine(liveEngine, flavor);
     setLive(null);
     eng.stop();
+    // A move you tried yourself is classified from the positions before and after it,
+    // so make sure the position before it has been searched deep enough.
+    const m = ply > 0 ? line[ply - 1] : null;
+    if (m && ply - 1 >= divergeAt && !varClass[`${m.before}|${m.uci}`] && (liveCache.current.get(m.before)?.depth ?? 0) < classDepth) {
+      void eng.analyze(m.before, { depth: classDepth, multipv: 3 }).then((r) => {
+        if (r.lines.length) liveCache.current.set(m.before, r);
+      });
+    }
     if (gameStatus(fen).over) return;
     let current = true;
     void eng.analyze(fen, {
       depth: Math.min(30, depth + 6),
       multipv: 3,
       onUpdate: (r) => {
+        if (r.lines.length >= Math.min(2, legalCount(fen))) liveCache.current.set(r.fen, r);
         if (current) setLive(r);
       },
     });
@@ -190,6 +204,30 @@ export default function App() {
     };
   }, [fen, flavor, depth]);
 
+
+  // Classify a move you played yourself once both positions are evaluated.
+  useEffect(() => {
+    const m = ply > 0 ? line[ply - 1] : null;
+    if (!m || ply - 1 < divergeAt) return;
+    const key = `${m.before}|${m.uci}`;
+    if (varClass[key]) return;
+    const before = liveCache.current.get(m.before);
+    if (!before || before.depth < classDepth) return;
+    const over = gameStatus(fen).over;
+    const after: EngineResult | null = over ? { fen, depth: 0, lines: [], bestMove: null } : live && live.fen === fen && live.depth >= classDepth ? live : null;
+    if (!after) return;
+    const pi = ply - 2;
+    const prev = pi < 0 ? undefined : pi < divergeAt ? review?.moves[pi]?.classification : varClass[`${line[pi].before}|${line[pi].uci}`]?.classification;
+    const r = classifyMove(m, positionFromResult(m.before, before), positionFromResult(fen, after), { prev });
+    setVarClass((v) => ({ ...v, [key]: r }));
+    const c = r.classification;
+    if (!gameStatus(fen).mate && ["brilliant", "great", "best", "blunder", "mistake", "miss"].includes(c)) {
+      setFx({ key: ++fxKey.current, kind: c as BoardFx["kind"], square: m.to });
+      if (c === "brilliant") sounds.brilliant();
+      else if (c === "great") sounds.great();
+      else if (c === "blunder") sounds.blunder();
+    }
+  }, [live, fen, ply, line, divergeAt, varClass, review, classDepth]);
 
   // Leave the hint and the line preview when the position changes.
   useEffect(() => {
@@ -289,6 +327,7 @@ export default function App() {
   function onMove(from: string, to: string, promotion?: string) {
     const rec = tryMove(fen, from, to, promotion);
     if (!rec) return false;
+    if (tab === "review" && stage === "summary") setStage("moves");
     let next: MoveRec[];
     if (line[ply]?.uci === rec.uci) next = line;
     else next = [...line.slice(0, ply), rec];
@@ -371,7 +410,7 @@ export default function App() {
         setDepth(pick.d);
         reviewDepthOverride.current = pick.d;
         pickedFlavor = pick.f;
-        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this below the board.`);
+        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this in the engine panel.`);
       } else setEngineNote("");
       setTab("review");
       setStage("summary");
@@ -391,7 +430,7 @@ export default function App() {
           });
       }
       latestGame.current = g;
-      if (DEMO) startReview(g, pickedFlavor);
+      startReview(g, pickedFlavor);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Couldn't read that PGN.");
     }
@@ -410,7 +449,7 @@ export default function App() {
     setProgress(null);
     setFx(null);
     setMe(null);
-    setStage("summary");
+    setStage("moves");
     setAvatars({ w: null, b: null });
     latestGame.current = g;
   }
@@ -435,7 +474,9 @@ export default function App() {
 
   // ---- derived view data ----
   const current = ply > 0 ? line[ply - 1] : null;
-  const curReview = review && ply > 0 && ply - 1 < divergeAt ? review.moves[ply - 1] : null;
+  const varOf = (idx: number) => (line[idx] ? varClass[`${line[idx].before}|${line[idx].uci}`] : undefined);
+  const curReview = ply > 0 ? (ply - 1 < divergeAt ? (review?.moves[ply - 1] ?? null) : (varOf(ply - 1) ?? null)) : null;
+  const curPending = ply > 0 && ply - 1 >= divergeAt && !curReview;
   const liveScore = liveWhiteScore(live);
   const status = gameStatus(fen);
   const barScore: Score | null = status.mate
@@ -669,90 +710,6 @@ export default function App() {
           </div>
           <PlayerBar side={bottom} />
 
-          <div className="nav">
-            <button onClick={() => goTo(0)} title="Start (↑)">⏮</button>
-            <button onClick={() => goTo(ply - 1)} title="Back (←)">◀</button>
-            <button onClick={() => goTo(ply + 1)} title="Forward (→)">▶</button>
-            <button onClick={() => goTo(line.length)} title="End (↓)">⏭</button>
-            <button onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">⇅</button>
-            <button
-              className="hint-btn"
-              disabled={!live?.lines[0] || status.over}
-              onClick={() => setHintFen(hintFen === fen ? null : fen)}
-              title="Show the engine's best move in this position"
-            >
-              💡 Best move
-            </button>
-            <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
-              ▶ Show moves
-            </button>
-            <label className="toggle">
-              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
-            </label>
-          </div>
-
-          {preview && (
-            <div className="preview-bar">
-              <span>
-                Engine line:{" "}
-                {preview.sans.map((s, i) => (
-                  <b key={i} className={i < preview.idx ? "played" : ""}>
-                    {s}{" "}
-                  </b>
-                ))}
-              </span>
-              <button onClick={() => setPreview(null)}>Back to position</button>
-            </div>
-          )}
-
-          {hintFen === fen && live?.lines[0] && !showBest && (
-            <div className="hint-bar">
-              Best move: <b>{pvToSan(fen, live.lines[0].pv, 1)[0]}</b>{" "}
-              <span className="muted">
-                ({formatScore(liveScore)}, depth {live.depth})
-              </span>
-            </div>
-          )}
-
-          <div className="engine-lines">
-            <div className="el-head">
-              <span>Stockfish 19</span>
-              <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `depth ${live.depth}` : "thinking…"}</span>
-            </div>
-            <div className="engine-settings">
-              <label>
-                Engine
-                <select value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
-                  {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
-                    <option key={f} value={f}>
-                      {ENGINE_FLAVORS[f].label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Depth
-                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
-                  {[10, 12, 14, 16, 18, 20, 22].map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {engineNote && <div className="engine-note">{engineNote}</div>}
-            {!status.over &&
-              live?.lines.map((l) => {
-                const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
-                return (
-                  <div className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Click to play this line on the board">
-                    <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
-                    <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
-                  </div>
-                );
-              })}
-          </div>
         </section>
 
         <aside className="side">
@@ -768,7 +725,7 @@ export default function App() {
             </button>
           </nav>
 
-          {current && !(tab === "review" && (stage === "summary" || !review)) && (
+          {current && tab === "coach" && (
             <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} />
           )}
 
@@ -785,7 +742,7 @@ export default function App() {
 
           <div className="tab-body" hidden={tab !== "review"}>
             {saveNote && <p className="save-note">{saveNote}</p>}
-            {stage === "summary" || !review ? (
+            {stage === "summary" && game.moves.length > 0 ? (
               <>
                 <div className="gr-title">
                   <span>Game Review</span>
@@ -813,13 +770,67 @@ export default function App() {
             ) : (
               <div className="gr-moves">
                 <div className="gr-title">
-                  <button className="link-btn" onClick={() => setStage("summary")}>
-                    ‹ Summary
+                  {game.moves.length > 0 ? (
+                    <button className="link-btn" onClick={() => setStage("summary")}>
+                      ‹ Summary
+                    </button>
+                  ) : (
+                    <span>Analysis</span>
+                  )}
+                  {review && (
+                    <span className="muted small">
+                      {whiteName} {review.accuracy.w.toFixed(1)} · {blackName} {review.accuracy.b.toFixed(1)}
+                    </span>
+                  )}
+                </div>
+                {current ? (
+                  <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} pending={curPending} />
+                ) : (
+                  <div className="move-card">
+                    <div className="mc-text muted">Starting position. Make a move on the board or press Next.</div>
+                  </div>
+                )}
+                <div className="tools-row">
+                  <button
+                    className="hint-btn"
+                    disabled={!live?.lines[0] || status.over}
+                    onClick={() => setHintFen(hintFen === fen ? null : fen)}
+                    title="Show the engine's best move in this position"
+                  >
+                    💡 Best move
                   </button>
-                  <span className="muted small">
-                    {whiteName} {review.accuracy.w.toFixed(1)} · {blackName} {review.accuracy.b.toFixed(1)}
+                  <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
+                    ▶ Show line
+                  </button>
+                  <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">
+                    ⇅
+                  </button>
+                  <label className="toggle">
+                    <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
+                  </label>
+                </div>
+              {preview && (
+                <div className="preview-bar">
+                  <span>
+                    Engine line:{" "}
+                    {preview.sans.map((s, i) => (
+                      <b key={i} className={i < preview.idx ? "played" : ""}>
+                        {s}{" "}
+                      </b>
+                    ))}
+                  </span>
+                  <button onClick={() => setPreview(null)}>Back to position</button>
+                </div>
+              )}
+
+              {hintFen === fen && live?.lines[0] && !showBest && (
+                <div className="hint-bar">
+                  Best move: <b>{pvToSan(fen, live.lines[0].pv, 1)[0]}</b>{" "}
+                  <span className="muted">
+                    ({formatScore(liveScore)}, depth {live.depth})
                   </span>
                 </div>
+              )}
                 <div className="gr-actions">
                   <button
                     disabled={ply === 0}
@@ -852,8 +863,8 @@ export default function App() {
                     ↩ Back to game
                   </button>
                 )}
-                <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} />
-                <EvalGraph
+                <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} extra={varOf} />
+                {review && <EvalGraph
                   review={review}
                   ply={Math.min(ply, divergeAt)}
                   onSelect={(p) => {
@@ -861,7 +872,7 @@ export default function App() {
                     setPly(Math.max(0, Math.min(game.moves.length, p)));
                     setFx(null);
                   }}
-                />
+                />}
                 <div className="gr-nav">
                   <button onClick={() => goTo(0)} title="Start">
                     ⏮
@@ -881,6 +892,45 @@ export default function App() {
                 </div>
               </div>
             )}
+            <details className="engine-lines" open={engineOpen} onToggle={(e) => setEngineOpen((e.currentTarget as HTMLDetailsElement).open)}>
+              <summary className="el-head">
+                <span>Stockfish 19 · engine lines</span>
+                <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `${formatScore(liveScore)} · depth ${live.depth}` : "thinking…"}</span>
+              </summary>
+              <div className="engine-settings">
+                <label>
+                  Engine
+                  <select value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
+                    {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
+                      <option key={f} value={f}>
+                        {ENGINE_FLAVORS[f].label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Depth
+                  <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
+                    {[10, 12, 14, 16, 18, 20, 22].map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {engineNote && <div className="engine-note">{engineNote}</div>}
+              {!status.over &&
+                live?.lines.map((l) => {
+                  const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
+                  return (
+                    <div className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Click to play this line on the board">
+                      <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
+                      <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
+                    </div>
+                  );
+                })}
+            </details>
           </div>
 
           <div className="tab-body" hidden={tab !== "coach"}>
@@ -903,7 +953,7 @@ export default function App() {
   );
 }
 
-function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameReview["moves"][number] | null; label: string; mate: boolean }) {
+function MoveCard({ move, review, label, mate, pending = false }: { move: MoveRec; review: GameReview["moves"][number] | null; label: string; mate: boolean; pending?: boolean }) {
   const info = review ? CLASS_INFO[review.classification] : null;
   return (
     <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
@@ -914,6 +964,7 @@ function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameRe
         <div className="mc-title">
           <strong>{label}</strong> {info ? <span style={{ color: info.color }}>is {/^[aeiou]/i.test(info.label) ? "an" : "a"} {info.label.toLowerCase()} move</span> : mate ? "delivers checkmate" : null}
           {mate && info ? " · checkmate" : ""}
+          {pending && !info && <span className="muted"> · checking your move…</span>}
         </div>
         {review && review.bestSan && review.bestUci !== move.uci && !["brilliant", "great", "best", "forced"].includes(review.classification) && (
           <div className="mc-sub">

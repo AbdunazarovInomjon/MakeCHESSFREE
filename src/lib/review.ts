@@ -109,53 +109,12 @@ export async function reviewGame(
 
   const moves: MoveReview[] = [];
   for (let i = 0; i < game.moves.length; i++) {
-    const m = game.moves[i];
-    const sign = m.color === "w" ? 1 : -1;
-    const before = positions[i];
-    const after = positions[i + 1];
-    const toMover = (s: Score) => (sign === 1 ? s : negate(s));
-    const wBefore = winPercent(toMover(before.score));
-    const wAfter = winPercent(toMover(after.score));
-    const isBest = before.bestMove === m.uci;
-    const loss = isBest ? 0 : Math.max(0, wBefore - wAfter);
-    const accuracy = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669));
-
-    // Sacrifice: after the opponent's best replies, the mover is down material compared to before.
-    const matBefore = material(m.before) * sign;
-    const followFen = playUci(m.after, after.pv.slice(0, 3));
-    const matFollow = material(followFen) * sign;
-    const matNow = material(m.after) * sign;
-    const sacrifice = matFollow <= matBefore - 2 && matNow <= matBefore && !gameStatus(m.after).mate;
-
-    const secondW = before.second ? winPercent(before.second) : null;
-    let cls: Classification;
-    if (legalCount(m.before) === 1) cls = "forced";
-    // Opening theory: early moves that keep the balance (a heuristic; there is no opening database).
-    else if (i < 10 && loss < 1.5 && Math.abs(wBefore - 50) < 15 && moves.every((x) => x.classification === "book")) cls = "book";
-    else if (loss <= 2 && sacrifice && wAfter >= 50 && (wBefore < 97 || toMover(after.score).type === "mate")) cls = "brilliant";
-    else if (isBest && secondW !== null && wBefore - secondW >= 15 && secondW < 80 && wAfter >= 40) cls = "great";
-    else if (isBest) cls = "best";
-    else if (loss < 2) cls = "excellent";
-    else if (loss < 5) cls = "good";
-    else if (loss < 10) cls = "inaccuracy";
-    else {
-      const prev = moves[i - 1];
-      const opponentErred = prev && (prev.classification === "mistake" || prev.classification === "blunder");
-      if (opponentErred && wBefore >= 60 && wAfter >= 35) cls = "miss";
-      else if (loss < 20) cls = "mistake";
-      else cls = "blunder";
-    }
-
-    moves.push({
-      classification: cls,
-      loss,
-      accuracy,
-      whiteWinAfter: winPercent(after.score),
-      bestSan: before.bestSan,
-      bestUci: before.bestMove,
-      bestPvSan: before.pvSan,
-      sacrifice,
-    });
+    moves.push(
+      classifyMove(game.moves[i], positions[i], positions[i + 1], {
+        prev: moves[i - 1]?.classification,
+        bookAllowed: i < 10 && moves.every((x) => x.classification === "book"),
+      }),
+    );
   }
 
   const empty = () => Object.fromEntries(CLASS_ORDER.map((c) => [c, 0])) as Record<Classification, number>;
@@ -174,4 +133,70 @@ export async function reviewGame(
     return (mean + harm) / 2;
   };
   return { positions, moves, accuracy: { w: avg(accs.w), b: avg(accs.b) }, counts, depth: opts.depth };
+}
+
+type PosLite = Pick<PositionEval, "score" | "bestMove" | "bestSan" | "pvSan" | "second" | "pv">;
+
+/** Classify one move from the engine evaluations of the positions before and after it. */
+export function classifyMove(
+  m: { color: "w" | "b"; uci: string; before: string; after: string },
+  before: PosLite,
+  after: PosLite,
+  opts: { prev?: Classification; bookAllowed?: boolean } = {},
+): MoveReview {
+  const sign = m.color === "w" ? 1 : -1;
+  const toMover = (s: Score) => (sign === 1 ? s : negate(s));
+  const wBefore = winPercent(toMover(before.score));
+  const wAfter = winPercent(toMover(after.score));
+  const isBest = before.bestMove === m.uci;
+  const loss = isBest ? 0 : Math.max(0, wBefore - wAfter);
+  const accuracy = Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669));
+
+  // Sacrifice: after the opponent's best replies, the mover is down material compared to before.
+  const matBefore = material(m.before) * sign;
+  const followFen = playUci(m.after, after.pv.slice(0, 3));
+  const matFollow = material(followFen) * sign;
+  const matNow = material(m.after) * sign;
+  const sacrifice = matFollow <= matBefore - 2 && matNow <= matBefore && !gameStatus(m.after).mate;
+
+  const secondW = before.second ? winPercent(before.second) : null;
+  let cls: Classification;
+  if (legalCount(m.before) === 1) cls = "forced";
+  // Opening theory: early moves that keep the balance (a heuristic; there is no opening database).
+  else if (opts.bookAllowed && loss < 1.5 && Math.abs(wBefore - 50) < 15) cls = "book";
+  else if (loss <= 2 && sacrifice && wAfter >= 50 && (wBefore < 97 || toMover(after.score).type === "mate")) cls = "brilliant";
+  else if (isBest && secondW !== null && wBefore - secondW >= 15 && secondW < 80 && wAfter >= 40) cls = "great";
+  else if (isBest) cls = "best";
+  else if (loss < 2) cls = "excellent";
+  else if (loss < 5) cls = "good";
+  else if (loss < 10) cls = "inaccuracy";
+  else {
+    const opponentErred = opts.prev === "mistake" || opts.prev === "blunder";
+    if (opponentErred && wBefore >= 60 && wAfter >= 35) cls = "miss";
+    else if (loss < 20) cls = "mistake";
+    else cls = "blunder";
+  }
+  return {
+    classification: cls,
+    loss,
+    accuracy,
+    whiteWinAfter: winPercent(after.score),
+    bestSan: before.bestSan,
+    bestUci: before.bestMove,
+    bestPvSan: before.pvSan,
+    sacrifice,
+  };
+}
+
+/** Turn a raw engine result into a position evaluation (White's point of view). */
+export function positionFromResult(fen: string, res: EngineResult): PositionEval {
+  const best = res.lines[0];
+  return {
+    score: whiteScore(fen, res),
+    bestMove: best?.pv[0] ?? res.bestMove,
+    bestSan: best ? (pvToSan(fen, best.pv, 1)[0] ?? null) : null,
+    pvSan: best ? pvToSan(fen, best.pv, 8) : [],
+    pv: best?.pv ?? [],
+    second: res.lines[1]?.score ?? null,
+  };
 }
