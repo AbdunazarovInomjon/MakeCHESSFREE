@@ -20,6 +20,7 @@
   "homepage": "https://github.com/AbdunazarovInomjon/MakeCHESSFREE#readme",
   "dependencies": {
     "@anthropic-ai/sdk": "^1.14.0",
+    "animejs": "^4.5.0",
     "chess.js": "^1.4.0",
     "express": "^5.3.0",
     "pg": "^8.23.1",
