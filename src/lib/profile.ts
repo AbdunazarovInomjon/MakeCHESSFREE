@@ -62,7 +62,7 @@ function nonPawnMaterial(fen: string) {
   for (const ch of fen.split(" ")[0]) s += NON_PAWN[ch.toLowerCase()] ?? 0;
   return s;
 }
-function phaseOf(ply: number, fen: string): Phase {
+export function phaseOf(ply: number, fen: string): Phase {
   if (nonPawnMaterial(fen) <= 26) return "endgame"; // roughly: each side has a rook and a minor or less
   if (ply < 20) return "opening";
   return "middlegame";
