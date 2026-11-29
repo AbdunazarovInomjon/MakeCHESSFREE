@@ -1,3 +1,79 @@
-# MakeCHESSFREE
+# Rookwise
 
-Home of Rookwise, an open-source chess game review app.
+An open-source chess game review app. Import your games from Chess.com or Lichess, let Stockfish review every move, and ask an AI coach to explain what happened in plain language.
+
+## Features
+
+- **Board**: drag-and-drop or click-to-move, legal-move hints, sliding piece animations, promotion picker, board flip, four board themes, keyboard navigation (← → ↑ ↓, `f` to flip).
+- **Stockfish 19 in the browser**: live evaluation bar, top three engine lines, and a best-move arrow. Runs locally as WebAssembly; nothing is sent to a server.
+- **Game review**: every move is classified as Brilliant, Great, Best, Excellent, Good, Forced, Inaccuracy, Mistake, Miss or Blunder, with per-player accuracy, a clickable evaluation graph, and a "better was…" arrow on weaker moves.
+- **Move animations**: sparkle burst for brilliant moves, ring pulse for great moves, board shake and crack for blunders, and a full checkmate sequence (the mated king topples, the winning king glows, confetti and a banner). Sounds are synthesized in the browser. All effects respect `prefers-reduced-motion`.
+- **Import games** through the official public APIs: Chess.com (`api.chess.com/pub/player/{user}/games/archives`, browse month by month) and Lichess (`lichess.org/api/games/user/{user}`). You can also paste any PGN.
+- **AI teacher ("Coach Rook")**: explains the selected move using the engine's data, summarizes the game's key lessons, and answers free questions about the position. Uses the Claude API (default model `claude-opus-5-5`).
+- **Explore variations**: play your own moves from any position. The engine follows along, and "Back to game" returns to the original game.
+
+## Getting started
+
+Requires Node.js 20 or newer.
+
+```bash
+npm install          # also copies the Stockfish engine into public/engine
+cp .env.example .env # then put your Anthropic API key in .env (only needed for the AI teacher)
+npm run dev          # app on http://localhost:5173, API on :8787
+```
+
+Production:
+
+```bash
+npm run build
+npm start            # serves the built app and the API on http://localhost:8787
+```
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `ANTHROPIC_API_KEY` | (none) | Enables the AI teacher. The key stays on the server. |
+| `TEACHER_MODEL` | `claude-opus-5-5` | Claude model used by the teacher. |
+| `TEACHER_EFFORT` | `medium` | `low`, `medium` or `high`. Lower is faster and cheaper. |
+| `PORT` | `8787` | API/production server port. |
+
+The teacher request enables the API's server-side fallback (`fallbacks: "default"`), so if a safety classifier declines a request it is retried on a suitable fallback model automatically.
+
+## How move classification works
+
+Each position is analysed with Stockfish (depth 14 by default, adjustable in the Review tab). Evaluations are turned into winning chances, and each move is judged by how much winning chance it gave up:
+
+| Class | Rule |
+| --- | --- |
+| Brilliant | A best or near-best move (≤2% loss) that sacrifices material which isn't won back within the engine's main line, and leaves you better (or mating). |
+| Great | The engine's top move when the second-best move would have been at least 15% worse (an "only move"). |
+| Best | The engine's top move. |
+| Excellent / Good | Under 2% / 5% loss. |
+| Inaccuracy / Mistake / Blunder | Under 10% / 20% / 20% or more loss. |
+| Miss | A 10%+ loss right after the opponent's mistake, failing to punish it. |
+| Forced | The only legal move. |
+
+Move accuracy uses `103.17 · e^(−0.0435 · loss) − 3.17`; a player's accuracy blends the mean and harmonic mean of their move accuracies, so a few big errors weigh more.
+
+## Project layout
+
+```
+server/index.ts          Express API: /api/teacher (Claude, streamed), /api/health; serves dist/ in production
+src/lib/engine.ts        Stockfish Web Worker wrapper (UCI, MultiPV, cancellation)
+src/lib/review.ts        Game review: classification, accuracy
+src/lib/importers.ts     Chess.com and Lichess public API clients
+src/lib/game.ts          PGN parsing and chess helpers (chess.js)
+src/lib/sounds.ts        Web Audio sound effects
+src/components/Board.tsx Board, arrows, badges and move animations
+src/components/Panels.tsx Eval bar, eval graph, move list, summary, import panel
+src/components/Teacher.tsx AI teacher chat
+```
+
+## Credits and licenses
+
+- Rookwise is licensed under the **GNU GPL v3 or later** (see `LICENSE`), because it bundles Stockfish.
+- [Stockfish](https://stockfishchess.org/) (GPLv3) via [stockfish.js](https://github.com/nmrugg/stockfish.js) by Nathan Rugg.
+- Chess pieces: "cburnett" set by [Colin M.L. Burnett](https://en.wikipedia.org/wiki/User:Cburnett), GPLv2+.
+- [chess.js](https://github.com/jhlywa/chess.js) (BSD-2-Clause) for move generation and PGN parsing.
+- Rookwise has its own design, artwork choices and sounds, and is not affiliated with Chess.com or Lichess. It only reads public game data through their documented APIs.
