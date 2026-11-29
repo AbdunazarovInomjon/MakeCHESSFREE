@@ -2117,3 +2117,160 @@ button.primary.big {
 .move-list {
   position: relative;
 }
+
+/* ---------- brilliant / great effects (no square behind the symbol) ---------- */
+.move-badge.badge-brilliant,
+.mc-badge.badge-brilliant {
+  background: none !important;
+  box-shadow: none !important;
+}
+.fx-brilliant .fx-flash,
+.fx-great .fx-flash {
+  inset: -18%;
+  border-radius: 50%;
+  background: radial-gradient(circle, currentColor 0 30%, transparent 68%);
+  mix-blend-mode: screen;
+  animation: flash-burst 1s ease-out forwards;
+}
+@keyframes flash-burst {
+  0% {
+    transform: scale(0.3);
+    opacity: 0.7;
+  }
+  35% {
+    transform: scale(1.15);
+    opacity: 0.5;
+  }
+  100% {
+    transform: scale(1.4);
+    opacity: 0;
+  }
+}
+.rays {
+  position: absolute;
+  inset: -40%;
+  width: 180%;
+  height: 180%;
+  stroke: currentColor;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+  fill: none;
+  stroke-dasharray: 52;
+  stroke-dashoffset: 52;
+  filter: drop-shadow(0 0 3px currentColor);
+  animation: rays 1.2s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+.fx-great .rays {
+  stroke-width: 2.6;
+}
+@keyframes rays {
+  35% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -52;
+    opacity: 0;
+  }
+}
+.board.pop-0 {
+  animation: pop-a 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+.board.pop-1 {
+  animation: pop-b 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes pop-a {
+  40% {
+    transform: scale(1.018);
+  }
+}
+@keyframes pop-b {
+  40% {
+    transform: scale(1.018);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rays,
+  .board.pop-0,
+  .board.pop-1 {
+    animation: none;
+  }
+  .rays {
+    display: none;
+  }
+}
+
+/* ---------- layout: board ~70%, panel ~30% ---------- */
+.app {
+  max-width: 1760px;
+}
+.layout {
+  grid-template-columns: minmax(0, 7fr) minmax(330px, 3fr);
+}
+.board-col {
+  max-width: max(340px, min(100%, calc(100vh - 140px)));
+}
+.side {
+  position: sticky;
+  top: 8px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+}
+@media (max-width: 1000px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .side {
+    position: static;
+    max-height: none;
+  }
+}
+.tools-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tools-row .hint-btn {
+  flex: 1;
+  font-weight: 700;
+}
+.tools-row .toggle {
+  font-size: 12px;
+}
+.gr-moves .preview-bar,
+.gr-moves .hint-bar {
+  margin: 0;
+}
+details.engine-lines {
+  margin-top: 10px;
+  background: var(--bg2);
+}
+details.engine-lines > summary {
+  cursor: pointer;
+  list-style: none;
+  margin-bottom: 0;
+  gap: 8px;
+}
+details.engine-lines > summary::-webkit-details-marker {
+  display: none;
+}
+details.engine-lines > summary::before {
+  content: "▸";
+  margin-right: 6px;
+  transition: transform 0.15s;
+  display: inline-block;
+}
+details.engine-lines[open] > summary::before {
+  transform: rotate(90deg);
+}
+details.engine-lines[open] > summary {
+  margin-bottom: 6px;
+}
+details.engine-lines > summary > span:first-child {
+  margin-right: auto;
+}
+.tools-row .hint-btn {
+  white-space: nowrap;
+  padding: 8px 6px;
+}

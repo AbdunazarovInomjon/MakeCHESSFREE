@@ -57,7 +57,10 @@ export function MoveList({
   review,
   onSelect,
   divergeAt,
+  extra,
 }: {
+  /** Classification of moves outside the reviewed game (your own tries). */
+  extra?: (idx: number) => GameReview["moves"][number] | undefined;
   moves: MoveRec[];
   ply: number;
   review: GameReview | null;
@@ -82,7 +85,7 @@ export function MoveList({
     const cells = [i - offset, i + 1 - offset].map((idx) => {
       if (idx < 0 || idx >= moves.length) return <span key={idx} className="mv empty" />;
       const m = moves[idx];
-      const r = idx < divergeAt ? review?.moves[idx] : undefined;
+      const r = idx < divergeAt ? review?.moves[idx] : extra?.(idx);
       const info = r ? CLASS_INFO[r.classification] : null;
       return (
         <button key={idx} className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`} onClick={() => onSelect(idx + 1)}>

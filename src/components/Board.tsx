@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import { type Classification } from "../lib/review";
 import Badge from "./Badge";
@@ -107,7 +107,6 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: number; from: string; x: number; y: number } | null>(null);
   const [promo, setPromo] = useState<{ from: string; to: string; color: "w" | "b" } | null>(null);
-  const [shake, setShake] = useState(0);
   // The piece that was just dropped by drag: it is already under the cursor, so it must not slide.
   const [noSlide, setNoSlide] = useState<number | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
@@ -118,9 +117,6 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     setPromo(null);
   }, [fen]);
 
-  useEffect(() => {
-    if (fx?.kind === "blunder") setShake((s) => s + 1);
-  }, [fx?.key, fx?.kind]);
 
   const chess = useMemo(() => new Chess(fen), [fen]);
   const turn = chess.turn();
@@ -233,7 +229,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     <div className={`board-wrap theme-${theme} pieces-${pieceSet}`}>
       <div
         ref={boardRef}
-        className={`board ${shake ? "shake-" + (shake % 2) : ""}`}
+        className={`board ${fx?.kind === "blunder" ? `shake-${fx.key % 2}` : fx?.kind === "brilliant" || fx?.kind === "great" ? `pop-${fx.key % 2}` : ""}`}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onContextMenu={(e) => e.preventDefault()}
@@ -347,25 +343,25 @@ function FxLayer({ fx, x, y }: { fx: BoardFx; x: number; y: number }) {
   const kind = fx.kind!;
   const style = { left: `${x * 12.5}%`, top: `${y * 12.5}%` };
   const edge = `${y < 1 ? " near-top" : ""}${x < 1 ? " near-left" : x > 6 ? " near-right" : ""}`;
-  if (kind === "brilliant") {
+  if (kind === "brilliant" || kind === "great") {
+    const n = kind === "brilliant" ? 12 : 8;
     return (
-      <div className={"fx fx-brilliant" + edge} style={style}>
-        <div className="fx-glow" />
+      <div className={`fx fx-${kind}${edge}`} style={style}>
+        <div className="fx-flash" />
+        <svg className="rays" viewBox="0 0 100 100">
+          {Array.from({ length: n }).map((_, i) => {
+            const a = ((360 / n) * i * Math.PI) / 180;
+            const r0 = 30;
+            const r1 = i % 2 ? 62 : 80;
+            return <line key={i} x1={50 + r0 * Math.cos(a)} y1={50 + r0 * Math.sin(a)} x2={50 + r1 * Math.cos(a)} y2={50 + r1 * Math.sin(a)} />;
+          })}
+        </svg>
         <div className="fx-ring" />
-        <div className="fx-ring r2" />
-        {Array.from({ length: 14 }).map((_, i) => (
-          <span key={i} className="spark" style={{ ["--a" as string]: `${(360 / 14) * i}deg`, ["--d" as string]: `${0.6 + (i % 3) * 0.25}` }} />
-        ))}
-        <div className="fx-label">Brilliant!!</div>
-      </div>
-    );
-  }
-  if (kind === "great") {
-    return (
-      <div className={"fx fx-great" + edge} style={style}>
-        <div className="fx-ring" />
-        <div className="fx-ring r2" />
-        <div className="fx-label">Great move!</div>
+        {kind === "brilliant" &&
+          Array.from({ length: 12 }).map((_, i) => (
+            <span key={i} className="spark" style={{ ["--a" as string]: `${30 * i}deg`, ["--d" as string]: `${0.6 + (i % 3) * 0.25}` }} />
+          ))}
+        <div className="fx-label">{kind === "brilliant" ? "Brilliant!!" : "Great move!"}</div>
       </div>
     );
   }
