@@ -49,7 +49,21 @@ export function EvalGraph({ review, ply, onSelect }: { review: GameReview; ply: 
   );
 }
 
-const NOTABLE = new Set<Classification>(["brilliant", "great", "inaccuracy", "mistake", "miss", "blunder"]);
+// Only these get an icon in the move list; other moves stay plain.
+const LIST_ICON = new Set<Classification>(["brilliant", "best", "mistake", "blunder"]);
+const NOTABLE = new Set<Classification>(["brilliant", "mistake", "blunder"]);
+
+/** SAN with a piece figurine in front of piece moves, e.g. [knight]f3. */
+export function FigurineSan({ san, color }: { san: string; color: "w" | "b" }) {
+  const p = san[0];
+  if (!"KQRBN".includes(p)) return <>{san}</>;
+  return (
+    <>
+      <img className={`figurine fig-${color}`} src={`${import.meta.env.BASE_URL}pieces/cburnett/${color}${p}.svg`} alt={p} draggable={false} />
+      {san.slice(1)}
+    </>
+  );
+}
 
 export function MoveList({
   moves,
@@ -89,8 +103,10 @@ export function MoveList({
       const info = r ? CLASS_INFO[r.classification] : null;
       return (
         <button key={idx} className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`} onClick={() => onSelect(idx + 1)}>
-          {info && <ClassIcon c={r!.classification} className="mv-badge" />}
-          <span style={info && NOTABLE.has(r!.classification) ? { color: info.color } : undefined}>{m.san}</span>
+          {info && LIST_ICON.has(r!.classification) ? <ClassIcon c={r!.classification} className="mv-badge" /> : <span className="mv-badge-gap" />}
+          <span className="mv-san" style={info && NOTABLE.has(r!.classification) ? { color: info.color } : undefined}>
+            <FigurineSan san={m.san} color={m.color} />
+          </span>
         </button>
       );
     });
