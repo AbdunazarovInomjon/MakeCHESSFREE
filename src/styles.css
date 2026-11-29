@@ -1438,3 +1438,130 @@ code {
 .pieces-carved .piece img {
   filter: drop-shadow(0 3px 2px rgba(0, 0, 0, 0.35));
 }
+
+/* ---------- classification banners ---------- */
+.move-badge {
+  width: 7%;
+  height: auto;
+  min-width: 26px;
+  min-height: 0;
+  aspect-ratio: 1;
+  background: none !important;
+  border: none;
+  box-shadow: none;
+  border-radius: 0;
+  transform: translate(-96%, -6%);
+  animation: banner-drop 0.5s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+.move-badge.badge-brilliant {
+  animation: banner-drop 0.5s cubic-bezier(0.2, 1.5, 0.4, 1), banner-glow 1.6s ease-in-out 0.5s infinite;
+}
+.move-badge .banner,
+.move-badge .disc {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.55));
+}
+.move-badge .disc {
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 900;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  width: 70%;
+  height: 70%;
+  margin: 15%;
+}
+@keyframes banner-drop {
+  0% {
+    transform: translate(-96%, -60%) scale(0.4);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-96%, -6%) scale(1);
+    opacity: 1;
+  }
+}
+@keyframes banner-glow {
+  50% {
+    filter: drop-shadow(0 0 8px rgba(34, 211, 238, 0.9));
+  }
+}
+img.banner {
+  object-fit: contain;
+}
+img.banner.mv-badge {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  border-radius: 0;
+  padding: 0;
+  background: none;
+}
+span.disc.mv-badge {
+  display: inline-grid;
+}
+img.banner.mc-badge {
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 0;
+  background: none !important;
+}
+span.disc.mc-badge {
+  display: grid;
+}
+
+/* ---------- hint / line preview / engine settings ---------- */
+.hint-btn {
+  font-weight: 700;
+}
+.hint-bar,
+.preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  animation: fade-in 0.2s;
+}
+.preview-bar b {
+  font-weight: 600;
+  color: var(--muted);
+}
+.preview-bar b.played {
+  color: var(--text);
+}
+.engine-settings {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 6px 0 8px;
+}
+.engine-settings label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  min-width: 0;
+}
+.engine-settings select {
+  max-width: 230px;
+}
+.engine-note {
+  font-size: 12px;
+  color: var(--accent2);
+  padding-bottom: 6px;
+}
+.el-line.clickable {
+  cursor: pointer;
+}
+.el-line.clickable:hover .el-pv {
+  color: var(--text);
+}

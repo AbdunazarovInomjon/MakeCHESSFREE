@@ -2,12 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Board, { type Arrow, type BoardFx } from "./components/Board";
 import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary } from "./components/Panels";
 import Teacher from "./components/Teacher";
-import { Engine, formatScore, negate, type EngineResult, type Score } from "./lib/engine";
-import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, type GameData, type MoveRec } from "./lib/game";
+import Badge from "./components/Badge";
+import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type EngineResult, type Score } from "./lib/engine";
+import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
 import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
 import { isMuted, setMuted, sounds } from "./lib/sounds";
 
 type Tab = "games" | "review" | "coach";
+
+type EngineRef = { current: (Engine & { flavor?: EngineFlavor }) | null };
+/** Return the engine in `ref`, replacing it if it runs a different flavor. */
+function getEngine(ref: EngineRef, flavor: EngineFlavor): Engine {
+  if (ref.current && ref.current.flavor !== flavor) {
+    ref.current.destroy();
+    ref.current = null;
+  }
+  if (!ref.current) {
+    const e = new Engine(flavor) as Engine & { flavor?: EngineFlavor };
+    e.flavor = flavor;
+    ref.current = e;
+  }
+  return ref.current;
+}
 
 function moveLabel(m: MoveRec) {
   const n = m.before.split(" ")[5] ?? "1";
@@ -59,8 +75,12 @@ export default function App() {
   const [review, setReview] = useState<GameReview | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [live, setLive] = useState<EngineResult | null>(null);
-  const [showBest, setShowBest] = useState(() => load("rookwise.showBest", true));
+  const [showBest, setShowBest] = useState(() => load("rookwise.showBest2", false));
   const [depth, setDepth] = useState(() => load("rookwise.depth", 14));
+  const [flavor, setFlavor] = useState<EngineFlavor>(() => load("rookwise.flavor", "lite"));
+  const [engineNote, setEngineNote] = useState("");
+  const [hintFen, setHintFen] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ fens: string[]; ucis: string[]; sans: string[]; idx: number } | null>(null);
   const [theme, setTheme] = useState(() => load("rookwise.theme2", "vintage"));
   const [pieceSet, setPieceSet] = useState(() => load("rookwise.pieces", "carved"));
   const [muted, setMutedState] = useState(isMuted());
@@ -71,9 +91,11 @@ export default function App() {
   const liveEngine = useRef<Engine | null>(null);
   const reviewEngine = useRef<Engine | null>(null);
   const reviewSignal = useRef({ cancelled: false });
+  const reviewDepthOverride = useRef<number | null>(null);
   const fxKey = useRef(0);
 
-  useEffect(() => save("rookwise.showBest", showBest), [showBest]);
+  useEffect(() => save("rookwise.showBest2", showBest), [showBest]);
+  useEffect(() => save("rookwise.flavor", flavor), [flavor]);
   useEffect(() => save("rookwise.depth", depth), [depth]);
   useEffect(() => save("rookwise.theme2", theme), [theme]);
   useEffect(() => save("rookwise.pieces", pieceSet), [pieceSet]);
@@ -88,14 +110,13 @@ export default function App() {
 
   // Live engine analysis of the current position.
   useEffect(() => {
-    if (!liveEngine.current) liveEngine.current = new Engine();
-    const eng = liveEngine.current;
+    const eng = getEngine(liveEngine, flavor);
     setLive(null);
     eng.stop();
     if (gameStatus(fen).over) return;
     let current = true;
     void eng.analyze(fen, {
-      depth: 20,
+      depth: Math.min(30, depth + 6),
       multipv: 3,
       onUpdate: (r) => {
         if (current) setLive(r);
@@ -104,7 +125,24 @@ export default function App() {
     return () => {
       current = false;
     };
+  }, [fen, flavor, depth]);
+
+
+  // Leave the hint and the line preview when the position changes.
+  useEffect(() => {
+    setHintFen(null);
+    setPreview(null);
   }, [fen]);
+
+  // Step through the previewed engine line.
+  useEffect(() => {
+    if (!preview || preview.idx >= preview.fens.length - 1) return;
+    const t = setTimeout(() => {
+      setPreview((p) => (p ? { ...p, idx: p.idx + 1 } : p));
+      sounds.move();
+    }, 900);
+    return () => clearTimeout(t);
+  }, [preview]);
 
   useEffect(
     () => () => {
@@ -191,16 +229,18 @@ export default function App() {
     return true;
   }
 
-  function startReview(g: GameData) {
+  function startReview(g: GameData, fl?: EngineFlavor) {
     reviewSignal.current.cancelled = true;
     const signal = { cancelled: false };
     reviewSignal.current = signal;
     if (!g.moves.length) return;
-    if (!reviewEngine.current) reviewEngine.current = new Engine();
+    const eng = getEngine(reviewEngine, fl ?? flavor);
     setReview(null);
     setProgress(0);
-    void reviewGame(reviewEngine.current, g, {
-      depth,
+    const d = reviewDepthOverride.current ?? depth;
+    reviewDepthOverride.current = null;
+    void reviewGame(eng, g, {
+      depth: d,
       signal,
       onProgress: (d, t) => !signal.cancelled && setProgress(d / t),
     }).then((r) => {
@@ -223,8 +263,21 @@ export default function App() {
       const mine = user ? (g.headers.White?.toLowerCase() === user.toLowerCase() ? "w" : g.headers.Black?.toLowerCase() === user.toLowerCase() ? "b" : null) : null;
       setMe(mine);
       setOrientation(mine ?? "w");
+      // Pick engine settings that suit the player's rating.
+      let pickedFlavor: EngineFlavor | undefined;
+      const elos = [g.headers.WhiteElo, g.headers.BlackElo].map((x) => parseInt(x ?? "", 10)).filter((x) => x > 0);
+      const myElo = mine ? parseInt(g.headers[mine === "w" ? "WhiteElo" : "BlackElo"] ?? "", 10) : NaN;
+      const elo = myElo > 0 ? myElo : elos.length ? Math.round(elos.reduce((a, b) => a + b, 0) / elos.length) : NaN;
+      if (elo > 0) {
+        const pick = elo < 1200 ? { f: "lite" as const, d: 12 } : elo < 1800 ? { f: "lite" as const, d: 14 } : elo < 2300 ? { f: "lite" as const, d: 16 } : { f: "full" as const, d: 16 };
+        setFlavor(pick.f);
+        setDepth(pick.d);
+        reviewDepthOverride.current = pick.d;
+        pickedFlavor = pick.f;
+        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this below the board.`);
+      } else setEngineNote("");
       setTab("review");
-      startReview(g);
+      startReview(g, pickedFlavor);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Couldn't read that PGN.");
     }
@@ -253,6 +306,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function playLine(pv: string[]) {
+    const ucis = pv.slice(0, 10);
+    if (!ucis.length) return;
+    const fens = [fen];
+    for (let i = 0; i < ucis.length; i++) fens.push(playUci(fens[i], [ucis[i]]));
+    setPreview({ fens, ucis, sans: pvToSan(fen, ucis, 10), idx: 0 });
+  }
+
   // ---- derived view data ----
   const current = ply > 0 ? line[ply - 1] : null;
   const curReview = review && ply > 0 && ply - 1 < divergeAt ? review.moves[ply - 1] : null;
@@ -268,7 +329,8 @@ export default function App() {
   if (curReview && current && curReview.bestUci && !["best", "brilliant", "great", "forced", "excellent"].includes(curReview.classification)) {
     arrows.push({ from: curReview.bestUci.slice(0, 2), to: curReview.bestUci.slice(2, 4), color: "#38bdf8", opacity: 0.55 });
   }
-  if (showBest && live?.lines[0]?.pv[0] && !status.over) {
+  const showHint = showBest || hintFen === fen;
+  if (!preview && showHint && live?.lines[0]?.pv[0] && !status.over) {
     const u = live.lines[0].pv[0];
     arrows.push({ from: u.slice(0, 2), to: u.slice(2, 4), color: "#22c55e", opacity: 0.8 });
   }
@@ -405,13 +467,23 @@ export default function App() {
           <div className="board-row">
             <EvalBar score={barScore} orientation={orientation} />
             <Board
-              fen={fen}
+              fen={preview ? preview.fens[preview.idx] : fen}
               orientation={orientation}
-              lastMove={current ? { from: current.from, to: current.to } : null}
-              arrows={arrows}
-              badge={curReview && current ? { square: current.to, classification: curReview.classification } : null}
-              fx={fx}
-              onMove={onMove}
+              lastMove={
+                preview
+                  ? preview.idx > 0
+                    ? { from: preview.ucis[preview.idx - 1].slice(0, 2), to: preview.ucis[preview.idx - 1].slice(2, 4) }
+                    : current
+                      ? { from: current.from, to: current.to }
+                      : null
+                  : current
+                    ? { from: current.from, to: current.to }
+                    : null
+              }
+              arrows={preview ? [] : arrows}
+              badge={!preview && curReview && current ? { square: current.to, classification: curReview.classification } : null}
+              fx={preview ? null : fx}
+              onMove={preview ? undefined : onMove}
               theme={theme}
               pieceSet={pieceSet}
             />
@@ -424,21 +496,78 @@ export default function App() {
             <button onClick={() => goTo(ply + 1)} title="Forward (→)">▶</button>
             <button onClick={() => goTo(line.length)} title="End (↓)">⏭</button>
             <button onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">⇅</button>
+            <button
+              className="hint-btn"
+              disabled={!live?.lines[0] || status.over}
+              onClick={() => setHintFen(hintFen === fen ? null : fen)}
+              title="Show the engine's best move in this position"
+            >
+              💡 Best move
+            </button>
+            <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
+              ▶ Show moves
+            </button>
             <label className="toggle">
-              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Best-move arrow
+              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
             </label>
           </div>
+
+          {preview && (
+            <div className="preview-bar">
+              <span>
+                Engine line:{" "}
+                {preview.sans.map((s, i) => (
+                  <b key={i} className={i < preview.idx ? "played" : ""}>
+                    {s}{" "}
+                  </b>
+                ))}
+              </span>
+              <button onClick={() => setPreview(null)}>Back to position</button>
+            </div>
+          )}
+
+          {hintFen === fen && live?.lines[0] && !showBest && (
+            <div className="hint-bar">
+              Best move: <b>{pvToSan(fen, live.lines[0].pv, 1)[0]}</b>{" "}
+              <span className="muted">
+                ({formatScore(liveScore)}, depth {live.depth})
+              </span>
+            </div>
+          )}
 
           <div className="engine-lines">
             <div className="el-head">
               <span>Stockfish 19</span>
               <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `depth ${live.depth}` : "thinking…"}</span>
             </div>
+            <div className="engine-settings">
+              <label>
+                Engine
+                <select value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
+                  {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
+                    <option key={f} value={f}>
+                      {ENGINE_FLAVORS[f].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Depth
+                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
+                  {[10, 12, 14, 16, 18, 20, 22].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {engineNote && <div className="engine-note">{engineNote}</div>}
             {!status.over &&
               live?.lines.map((l) => {
                 const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
                 return (
-                  <div className="el-line" key={l.multipv}>
+                  <div className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Click to play this line on the board">
                     <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
                     <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
                   </div>
@@ -491,16 +620,7 @@ export default function App() {
               <button className="primary" disabled={!game.moves.length || progress !== null} onClick={() => startReview(game)}>
                 {review ? "Re-run review" : "Review game"}
               </button>
-              <label>
-                Depth
-                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
-                  {[10, 12, 14, 16, 18].map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <span className="muted">Depth {depth} · change it in the engine panel</span>
               {inVariation && (
                 <button
                   onClick={() => {
@@ -540,9 +660,7 @@ function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameRe
   return (
     <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
       {info && (
-        <span className={`mc-badge badge-${review!.classification}`} style={{ background: info.color }}>
-          {info.symbol}
-        </span>
+        <Badge c={review!.classification} className="mc-badge" />
       )}
       <div className="mc-text">
         <div className="mc-title">

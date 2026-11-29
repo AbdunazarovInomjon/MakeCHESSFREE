@@ -3,6 +3,7 @@ import { gameStatus, legalCount, material, playUci, pvToSan, type GameData } fro
 
 export type Classification =
   | "brilliant"
+  | "book"
   | "great"
   | "best"
   | "excellent"
@@ -15,6 +16,7 @@ export type Classification =
 
 export const CLASS_INFO: Record<Classification, { label: string; symbol: string; color: string }> = {
   brilliant: { label: "Brilliant", symbol: "!!", color: "#22d3ee" },
+  book: { label: "Book", symbol: "📖", color: "#c8b48a" },
   great: { label: "Great", symbol: "!", color: "#818cf8" },
   best: { label: "Best", symbol: "★", color: "#34d399" },
   excellent: { label: "Excellent", symbol: "✓", color: "#6ee7b7" },
@@ -28,6 +30,7 @@ export const CLASS_INFO: Record<Classification, { label: string; symbol: string;
 
 export const CLASS_ORDER: Classification[] = [
   "brilliant",
+  "book",
   "great",
   "best",
   "excellent",
@@ -127,6 +130,8 @@ export async function reviewGame(
     const secondW = before.second ? winPercent(before.second) : null;
     let cls: Classification;
     if (legalCount(m.before) === 1) cls = "forced";
+    // Opening theory: early moves that keep the balance (a heuristic; there is no opening database).
+    else if (i < 10 && loss < 1.5 && Math.abs(wBefore - 50) < 15 && moves.every((x) => x.classification === "book")) cls = "book";
     else if (loss <= 2 && sacrifice && wAfter >= 50 && (wBefore < 97 || toMover(after.score).type === "mate")) cls = "brilliant";
     else if (isBest && secondW !== null && wBefore - secondW >= 15 && secondW < 80 && wAfter >= 40) cls = "great";
     else if (isBest) cls = "best";

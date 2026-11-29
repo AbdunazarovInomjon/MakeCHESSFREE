@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
-import { CLASS_INFO, type Classification } from "../lib/review";
+import { type Classification } from "../lib/review";
+import Badge from "./Badge";
 
 export interface Arrow {
   from: string;
@@ -107,6 +108,8 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
   const [drag, setDrag] = useState<{ id: number; from: string; x: number; y: number } | null>(null);
   const [promo, setPromo] = useState<{ from: string; to: string; color: "w" | "b" } | null>(null);
   const [shake, setShake] = useState(0);
+  // The piece that was just dropped by drag: it is already under the cursor, so it must not slide.
+  const [noSlide, setNoSlide] = useState<number | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
@@ -180,6 +183,8 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     if (!drag) return;
     const to = squareFromPoint(e.clientX, e.clientY);
     const from = drag.from;
+    setNoSlide(drag.id);
+    requestAnimationFrame(() => requestAnimationFrame(() => setNoSlide(null)));
     setDrag(null);
     if (to && to !== from) {
       if (!attempt(from, to)) setSelected(null);
@@ -242,7 +247,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           const winner = fx?.kind === "mate" && fx.winnerKing === p.square && p.type === "k";
           const style: React.CSSProperties = dragging
             ? { left: 0, top: 0, transform: `translate(calc(${drag!.x}px - 50%), calc(${drag!.y}px - 50%))`, transition: "none", zIndex: 30 }
-            : { left: `${x * 12.5}%`, top: `${y * 12.5}%` };
+            : { left: `${x * 12.5}%`, top: `${y * 12.5}%`, ...(noSlide === p.id ? { transition: "none" } : {}) };
           return (
             <div
               key={p.id}
@@ -305,10 +310,9 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           <div
             key={`${badge.square}-${badge.classification}-${fen}`}
             className={`move-badge badge-${badge.classification}`}
-            style={{ left: `${(badgeXY.x + 1) * 12.5}%`, top: `${badgeXY.y * 12.5}%`, background: CLASS_INFO[badge.classification].color }}
-            title={CLASS_INFO[badge.classification].label}
+            style={{ left: `${(badgeXY.x + 1) * 12.5}%`, top: `${badgeXY.y * 12.5}%` }}
           >
-            {CLASS_INFO[badge.classification].symbol}
+            <Badge c={badge.classification} />
           </div>
         )}
 

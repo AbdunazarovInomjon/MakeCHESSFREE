@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { formatScore, winPercent, type Score } from "../lib/engine";
 import type { MoveRec } from "../lib/game";
 import { CLASS_INFO, CLASS_ORDER, type Classification, type GameReview } from "../lib/review";
+import Badge from "./Badge";
 import { chessComArchives, chessComMonth, lichessGames, type GameSummary } from "../lib/importers";
 
 export function EvalBar({ score, orientation }: { score: Score | null; orientation: "w" | "b" }) {
@@ -74,9 +75,7 @@ export function MoveList({
       return (
         <button key={idx} className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`} onClick={() => onSelect(idx + 1)}>
           {info && (
-            <span className="mv-badge" style={{ background: info.color }} title={info.label}>
-              {info.symbol}
-            </span>
+            <Badge c={r!.classification} className="mv-badge" />
           )}
           {m.san}
         </button>
@@ -114,9 +113,7 @@ export function ReviewSummary({ review, white, black }: { review: GameReview; wh
             <tr key={c}>
               <td className="ct-n">{review.counts.w[c]}</td>
               <td className="ct-label">
-                <span className="mv-badge" style={{ background: CLASS_INFO[c].color }}>
-                  {CLASS_INFO[c].symbol}
-                </span>
+                <Badge c={c} className="mv-badge" />
                 {CLASS_INFO[c].label}
               </td>
               <td className="ct-n">{review.counts.b[c]}</td>
