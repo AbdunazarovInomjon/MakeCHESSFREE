@@ -33,7 +33,11 @@ interface Job {
   cancelled: boolean;
 }
 
-const ENGINE_URL = `${import.meta.env.BASE_URL}engine/stockfish-19-lite-single.js`;
+export type EngineFlavor = "lite" | "full";
+export const ENGINE_FLAVORS: Record<EngineFlavor, { label: string; file: string }> = {
+  lite: { label: "Stockfish 19 Lite (fast, 2 MB)", file: "stockfish-19-lite-single.js" },
+  full: { label: "Stockfish 19 Full (strongest, ~95 MB download)", file: "stockfish-19-single.js" },
+};
 
 export class Engine {
   private worker: Worker;
@@ -44,8 +48,8 @@ export class Engine {
   private pending: Job[] = [];
   private multipv = 1;
 
-  constructor() {
-    this.worker = new Worker(ENGINE_URL);
+  constructor(flavor: EngineFlavor = "lite") {
+    this.worker = new Worker(`${import.meta.env.BASE_URL}engine/${ENGINE_FLAVORS[flavor].file}`);
     this.worker.onmessage = (e: MessageEvent) => {
       const text = typeof e.data === "string" ? e.data : String(e.data);
       for (const line of text.split("\n")) {

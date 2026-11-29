@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface ChatMsg {
   role: "user" | "assistant";
@@ -7,22 +7,24 @@ export interface ChatMsg {
   display?: string;
 }
 
-function renderRich(text: string) {
-  // Tiny, safe markdown: **bold**, bullet lines, paragraphs.
-  return text.split(/\n{2,}/).map((para, i) => {
+export function renderRich(text: string): ReactNode[] {
+  // Tiny, safe markdown: ## headings, **bold**, bullet lines, paragraphs.
+  return text.split(/\n{2,}/).flatMap((para, i): ReactNode[] => {
+    const h = para.match(/^#{1,4}\s+(.+?)(?:\n([\s\S]*))?$/);
+    if (h) return [<h4 key={`h${i}`}>{h[1].replace(/\*\*/g, "")}</h4>, ...(h[2]?.trim() ? [<Fragment key={`r${i}`}>{renderRich(h[2])}</Fragment>] : [])];
     const lines = para.split("\n");
     const isList = lines.every((l) => /^\s*([-*•]|\d+\.)\s/.test(l));
     const inline = (s: string) =>
       s.split(/(\*\*[^*]+\*\*)/g).map((part, j) => (part.startsWith("**") && part.endsWith("**") ? <strong key={j}>{part.slice(2, -2)}</strong> : <span key={j}>{part}</span>));
     if (isList)
-      return (
+      return [
         <ul key={i}>
           {lines.map((l, j) => (
             <li key={j}>{inline(l.replace(/^\s*([-*•]|\d+\.)\s/, ""))}</li>
           ))}
-        </ul>
-      );
-    return <p key={i}>{lines.map((l, j) => [j ? <br key={`b${j}`} /> : null, ...inline(l)])}</p>;
+        </ul>,
+      ];
+    return [<p key={i}>{lines.map((l, j) => [j ? <br key={`b${j}`} /> : null, ...inline(l)])}</p>];
   });
 }
 

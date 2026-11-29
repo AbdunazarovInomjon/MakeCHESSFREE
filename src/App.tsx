@@ -1,13 +1,52 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Board, { type Arrow, type BoardFx } from "./components/Board";
-import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary } from "./components/Panels";
+import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary, type LoadMeta } from "./components/Panels";
+import { AuthView, HomeView, ReportView } from "./components/Home";
+import { api, type AppUser, type SavedAccount } from "./lib/api";
+import { summarizeGame } from "./lib/profile";
 import Teacher from "./components/Teacher";
-import { Engine, formatScore, negate, type EngineResult, type Score } from "./lib/engine";
-import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, type GameData, type MoveRec } from "./lib/game";
+import Badge from "./components/Badge";
+import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type EngineResult, type Score } from "./lib/engine";
+import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
 import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
 import { isMuted, setMuted, sounds } from "./lib/sounds";
 
 type Tab = "games" | "review" | "coach";
+type View = { name: "analyze" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
+
+function parseHash(): View {
+  const h = window.location.hash.replace(/^#\/?/, "");
+  if (h === "home") return { name: "home" };
+  if (h === "login") return { name: "login" };
+  if (h === "signup") return { name: "signup" };
+  const m = h.match(/^report\/([a-f0-9]+)$/);
+  if (m) return { name: "report", id: m[1] };
+  return { name: "analyze" };
+}
+function go(v: View) {
+  window.location.hash = v.name === "analyze" ? "/" : v.name === "report" ? `/report/${v.id}` : `/${v.name}`;
+}
+function hashStr(s: string) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+type SaveTarget = { game: GameData; accountId: string; color: "w" | "b"; meta: LoadMeta };
+
+type EngineRef = { current: (Engine & { flavor?: EngineFlavor }) | null };
+/** Return the engine in `ref`, replacing it if it runs a different flavor. */
+function getEngine(ref: EngineRef, flavor: EngineFlavor): Engine {
+  if (ref.current && ref.current.flavor !== flavor) {
+    ref.current.destroy();
+    ref.current = null;
+  }
+  if (!ref.current) {
+    const e = new Engine(flavor) as Engine & { flavor?: EngineFlavor };
+    e.flavor = flavor;
+    ref.current = e;
+  }
+  return ref.current;
+}
 
 function moveLabel(m: MoveRec) {
   const n = m.before.split(" ")[5] ?? "1";
@@ -59,21 +98,59 @@ export default function App() {
   const [review, setReview] = useState<GameReview | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [live, setLive] = useState<EngineResult | null>(null);
-  const [showBest, setShowBest] = useState(() => load("rookwise.showBest", true));
+  const [showBest, setShowBest] = useState(() => load("rookwise.showBest2", false));
   const [depth, setDepth] = useState(() => load("rookwise.depth", 14));
+  const [flavor, setFlavor] = useState<EngineFlavor>(() => load("rookwise.flavor", "lite"));
+  const [engineNote, setEngineNote] = useState("");
+  const [hintFen, setHintFen] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ fens: string[]; ucis: string[]; sans: string[]; idx: number } | null>(null);
   const [theme, setTheme] = useState(() => load("rookwise.theme2", "vintage"));
   const [pieceSet, setPieceSet] = useState(() => load("rookwise.pieces", "carved"));
   const [muted, setMutedState] = useState(isMuted());
   const [fx, setFx] = useState<BoardFx | null>(null);
   const [tab, setTab] = useState<Tab>("games");
   const [loadError, setLoadError] = useState("");
+  const [view, setView] = useState<View>(() => parseHash());
+  const [user, setUser] = useState<AppUser | null | undefined>(undefined);
+  const [accounts, setAccounts] = useState<SavedAccount[]>([]);
+  const [saveNote, setSaveNote] = useState("");
+  const saveTarget = useRef<SaveTarget | null>(null);
+
+  useEffect(() => {
+    const on = () => setView(parseHash());
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const reloadAccounts = useCallback(async () => {
+    try {
+      setAccounts((await api.accounts()).accounts);
+    } catch {
+      setAccounts([]);
+    }
+  }, []);
+  useEffect(() => {
+    if (DEMO) return void setUser(null);
+    api
+      .me()
+      .then((r) => {
+        setUser(r.user);
+        if (r.user) void reloadAccounts();
+      })
+      .catch(() => setUser(null));
+  }, [reloadAccounts]);
+  // The home and report pages need an account.
+  useEffect(() => {
+    if (user === null && (view.name === "home" || view.name === "report")) go({ name: "login" });
+  }, [user, view]);
 
   const liveEngine = useRef<Engine | null>(null);
   const reviewEngine = useRef<Engine | null>(null);
   const reviewSignal = useRef({ cancelled: false });
+  const reviewDepthOverride = useRef<number | null>(null);
   const fxKey = useRef(0);
 
-  useEffect(() => save("rookwise.showBest", showBest), [showBest]);
+  useEffect(() => save("rookwise.showBest2", showBest), [showBest]);
+  useEffect(() => save("rookwise.flavor", flavor), [flavor]);
   useEffect(() => save("rookwise.depth", depth), [depth]);
   useEffect(() => save("rookwise.theme2", theme), [theme]);
   useEffect(() => save("rookwise.pieces", pieceSet), [pieceSet]);
@@ -88,14 +165,13 @@ export default function App() {
 
   // Live engine analysis of the current position.
   useEffect(() => {
-    if (!liveEngine.current) liveEngine.current = new Engine();
-    const eng = liveEngine.current;
+    const eng = getEngine(liveEngine, flavor);
     setLive(null);
     eng.stop();
     if (gameStatus(fen).over) return;
     let current = true;
     void eng.analyze(fen, {
-      depth: 20,
+      depth: Math.min(30, depth + 6),
       multipv: 3,
       onUpdate: (r) => {
         if (current) setLive(r);
@@ -104,7 +180,24 @@ export default function App() {
     return () => {
       current = false;
     };
+  }, [fen, flavor, depth]);
+
+
+  // Leave the hint and the line preview when the position changes.
+  useEffect(() => {
+    setHintFen(null);
+    setPreview(null);
   }, [fen]);
+
+  // Step through the previewed engine line.
+  useEffect(() => {
+    if (!preview || preview.idx >= preview.fens.length - 1) return;
+    const t = setTimeout(() => {
+      setPreview((p) => (p ? { ...p, idx: p.idx + 1 } : p));
+      sounds.move();
+    }, 900);
+    return () => clearTimeout(t);
+  }, [preview]);
 
   useEffect(
     () => () => {
@@ -191,26 +284,41 @@ export default function App() {
     return true;
   }
 
-  function startReview(g: GameData) {
+  function startReview(g: GameData, fl?: EngineFlavor) {
     reviewSignal.current.cancelled = true;
     const signal = { cancelled: false };
     reviewSignal.current = signal;
     if (!g.moves.length) return;
-    if (!reviewEngine.current) reviewEngine.current = new Engine();
+    const eng = getEngine(reviewEngine, fl ?? flavor);
     setReview(null);
     setProgress(0);
-    void reviewGame(reviewEngine.current, g, {
-      depth,
+    const d = reviewDepthOverride.current ?? depth;
+    reviewDepthOverride.current = null;
+    void reviewGame(eng, g, {
+      depth: d,
       signal,
       onProgress: (d, t) => !signal.cancelled && setProgress(d / t),
     }).then((r) => {
       if (signal.cancelled || !r) return;
       setReview(r);
       setProgress(null);
+      const t = saveTarget.current;
+      if (t && t.game === g) {
+        const key = t.meta.key ?? `pgn:${hashStr(`${g.headers.White}|${g.headers.Black}|${g.headers.Date}|${g.moves.map((m) => m.uci).join("")}`)}`;
+        const summary = summarizeGame(g.moves, r, g.headers, t.color, { key, url: t.meta.url, date: t.meta.date, timeClass: t.meta.timeClass });
+        const acc = accounts.find((a) => a.id === t.accountId);
+        api
+          .saveAnalysis(t.accountId, summary)
+          .then(() => {
+            setSaveNote(`Saved to ${acc?.username ?? "your"} report.`);
+            void reloadAccounts();
+          })
+          .catch((e) => setSaveNote(`Couldn't save this review: ${e instanceof Error ? e.message : e}`));
+      }
     });
   }
 
-  function loadPgn(pgn: string, user?: string) {
+  function loadPgn(pgn: string, user?: string, meta?: LoadMeta & { accountId?: string; color?: "w" | "b" }) {
     try {
       const g = parsePgn(pgn);
       if (!g.moves.length) throw new Error("That PGN has no moves.");
@@ -221,18 +329,42 @@ export default function App() {
       setPly(0);
       setFx(null);
       const mine = user ? (g.headers.White?.toLowerCase() === user.toLowerCase() ? "w" : g.headers.Black?.toLowerCase() === user.toLowerCase() ? "b" : null) : null;
-      setMe(mine);
-      setOrientation(mine ?? "w");
+      const myColor = meta?.color ?? mine;
+      setMe(myColor);
+      setOrientation(myColor ?? "w");
+      // Remember which saved account this review should count for.
+      const acc = meta?.accountId
+        ? accounts.find((a) => a.id === meta.accountId)
+        : user && meta
+          ? accounts.find((a) => a.source === meta.source && a.username.toLowerCase() === user.toLowerCase())
+          : undefined;
+      saveTarget.current = acc && myColor && meta ? { game: g, accountId: acc.id, color: myColor, meta } : null;
+      setSaveNote(acc && !myColor ? `Couldn't tell which side ${acc.username} played, so this game won't be added to the report.` : "");
+      // Pick engine settings that suit the player's rating.
+      let pickedFlavor: EngineFlavor | undefined;
+      const elos = [g.headers.WhiteElo, g.headers.BlackElo].map((x) => parseInt(x ?? "", 10)).filter((x) => x > 0);
+      const myElo = myColor ? parseInt(g.headers[myColor === "w" ? "WhiteElo" : "BlackElo"] ?? "", 10) : NaN;
+      const elo = myElo > 0 ? myElo : elos.length ? Math.round(elos.reduce((a, b) => a + b, 0) / elos.length) : NaN;
+      if (elo > 0) {
+        const pick = elo < 1200 ? { f: "lite" as const, d: 12 } : elo < 1800 ? { f: "lite" as const, d: 14 } : elo < 2300 ? { f: "lite" as const, d: 16 } : { f: "full" as const, d: 16 };
+        setFlavor(pick.f);
+        setDepth(pick.d);
+        reviewDepthOverride.current = pick.d;
+        pickedFlavor = pick.f;
+        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this below the board.`);
+      } else setEngineNote("");
       setTab("review");
-      startReview(g);
+      startReview(g, pickedFlavor);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Couldn't read that PGN.");
     }
   }
 
-  function newBoard() {
+  function newBoard(fenStart?: string) {
     reviewSignal.current.cancelled = true;
-    const g = emptyGame();
+    saveTarget.current = null;
+    setSaveNote("");
+    const g = emptyGame(fenStart);
     setGame(g);
     setGameKey(`empty-${Date.now()}`);
     setLine([]);
@@ -253,6 +385,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  function playLine(pv: string[]) {
+    const ucis = pv.slice(0, 10);
+    if (!ucis.length) return;
+    const fens = [fen];
+    for (let i = 0; i < ucis.length; i++) fens.push(playUci(fens[i], [ucis[i]]));
+    setPreview({ fens, ucis, sans: pvToSan(fen, ucis, 10), idx: 0 });
+  }
+
   // ---- derived view data ----
   const current = ply > 0 ? line[ply - 1] : null;
   const curReview = review && ply > 0 && ply - 1 < divergeAt ? review.moves[ply - 1] : null;
@@ -268,7 +408,8 @@ export default function App() {
   if (curReview && current && curReview.bestUci && !["best", "brilliant", "great", "forced", "excellent"].includes(curReview.classification)) {
     arrows.push({ from: curReview.bestUci.slice(0, 2), to: curReview.bestUci.slice(2, 4), color: "#38bdf8", opacity: 0.55 });
   }
-  if (showBest && live?.lines[0]?.pv[0] && !status.over) {
+  const showHint = showBest || hintFen === fen;
+  if (!preview && showHint && live?.lines[0]?.pv[0] && !status.over) {
     const u = live.lines[0].pv[0];
     arrows.push({ from: u.slice(0, 2), to: u.slice(2, 4), color: "#22c55e", opacity: 0.8 });
   }
@@ -369,6 +510,10 @@ export default function App() {
           <span className="brand-name">Rookwise</span>
           <span className="brand-tag">game review · engine · coach</span>
         </div>
+        <nav className="top-nav">
+          <a href="#/" className={view.name === "analyze" ? "on" : ""}>Analyze</a>
+          {user && <a href="#/home" className={view.name === "home" || view.name === "report" ? "on" : ""}>My home</a>}
+        </nav>
         <div className="top-controls">
           <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Board theme">
             <option value="vintage">Vintage</option>
@@ -391,6 +536,27 @@ export default function App() {
           >
             {muted ? "🔇" : "🔊"}
           </button>
+          {!DEMO &&
+            (user ? (
+              <button
+                className="ghost small-btn"
+                title={user.email}
+                onClick={() =>
+                  void api.logout().finally(() => {
+                    setUser(null);
+                    setAccounts([]);
+                    saveTarget.current = null;
+                    go({ name: "analyze" });
+                  })
+                }
+              >
+                Sign out
+              </button>
+            ) : (
+              <a className="btn-link" href="#/login">
+                Sign in
+              </a>
+            ))}
         </div>
       </header>
 
@@ -399,19 +565,64 @@ export default function App() {
           Preview version with a sample game (Morphy's Opera Game, 1858). Use ▶ or the arrow keys to step through it, or paste your own PGN under Games. Chess.com and Lichess import and Coach Rook work in the full app you run locally.
         </p>
       )}
-      <main className="layout">
+      {view.name === "login" || view.name === "signup" ? (
+        <AuthView
+          key={view.name}
+          initial={view.name}
+          onDone={(u) => {
+            setUser(u);
+            void reloadAccounts();
+            go({ name: "home" });
+          }}
+        />
+      ) : view.name === "home" && user ? (
+        <HomeView
+          user={user}
+          accounts={accounts}
+          reloadAccounts={reloadAccounts}
+          onReport={(id) => go({ name: "report", id })}
+          onAnalyze={(pgn, u, meta) => {
+            go({ name: "analyze" });
+            loadPgn(pgn, u, meta);
+          }}
+        />
+      ) : view.name === "report" && user ? (
+        <ReportView
+          accountId={view.id}
+          onBack={() => go({ name: "home" })}
+          onOpenFen={(f) => {
+            go({ name: "analyze" });
+            newBoard(f);
+            setOrientation(f.split(" ")[1] === "b" ? "b" : "w");
+            setEngineNote("Position from your report. Press 💡 Best move to see what you should have played.");
+            setTab("review");
+            window.scrollTo(0, 0);
+          }}
+        />
+      ) : null}
+      <main className="layout" hidden={view.name !== "analyze"}>
         <section className="board-col">
           <PlayerBar side={top} />
           <div className="board-row">
             <EvalBar score={barScore} orientation={orientation} />
             <Board
-              fen={fen}
+              fen={preview ? preview.fens[preview.idx] : fen}
               orientation={orientation}
-              lastMove={current ? { from: current.from, to: current.to } : null}
-              arrows={arrows}
-              badge={curReview && current ? { square: current.to, classification: curReview.classification } : null}
-              fx={fx}
-              onMove={onMove}
+              lastMove={
+                preview
+                  ? preview.idx > 0
+                    ? { from: preview.ucis[preview.idx - 1].slice(0, 2), to: preview.ucis[preview.idx - 1].slice(2, 4) }
+                    : current
+                      ? { from: current.from, to: current.to }
+                      : null
+                  : current
+                    ? { from: current.from, to: current.to }
+                    : null
+              }
+              arrows={preview ? [] : arrows}
+              badge={!preview && curReview && current ? { square: current.to, classification: curReview.classification } : null}
+              fx={preview ? null : fx}
+              onMove={preview ? undefined : onMove}
               theme={theme}
               pieceSet={pieceSet}
             />
@@ -424,21 +635,78 @@ export default function App() {
             <button onClick={() => goTo(ply + 1)} title="Forward (→)">▶</button>
             <button onClick={() => goTo(line.length)} title="End (↓)">⏭</button>
             <button onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">⇅</button>
+            <button
+              className="hint-btn"
+              disabled={!live?.lines[0] || status.over}
+              onClick={() => setHintFen(hintFen === fen ? null : fen)}
+              title="Show the engine's best move in this position"
+            >
+              💡 Best move
+            </button>
+            <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
+              ▶ Show moves
+            </button>
             <label className="toggle">
-              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Best-move arrow
+              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
             </label>
           </div>
+
+          {preview && (
+            <div className="preview-bar">
+              <span>
+                Engine line:{" "}
+                {preview.sans.map((s, i) => (
+                  <b key={i} className={i < preview.idx ? "played" : ""}>
+                    {s}{" "}
+                  </b>
+                ))}
+              </span>
+              <button onClick={() => setPreview(null)}>Back to position</button>
+            </div>
+          )}
+
+          {hintFen === fen && live?.lines[0] && !showBest && (
+            <div className="hint-bar">
+              Best move: <b>{pvToSan(fen, live.lines[0].pv, 1)[0]}</b>{" "}
+              <span className="muted">
+                ({formatScore(liveScore)}, depth {live.depth})
+              </span>
+            </div>
+          )}
 
           <div className="engine-lines">
             <div className="el-head">
               <span>Stockfish 19</span>
               <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `depth ${live.depth}` : "thinking…"}</span>
             </div>
+            <div className="engine-settings">
+              <label>
+                Engine
+                <select value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
+                  {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
+                    <option key={f} value={f}>
+                      {ENGINE_FLAVORS[f].label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Depth
+                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
+                  {[10, 12, 14, 16, 18, 20, 22].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {engineNote && <div className="engine-note">{engineNote}</div>}
             {!status.over &&
               live?.lines.map((l) => {
                 const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
                 return (
-                  <div className="el-line" key={l.multipv}>
+                  <div className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Click to play this line on the board">
                     <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
                     <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
                   </div>
@@ -466,8 +734,11 @@ export default function App() {
 
           <div className="tab-body" hidden={tab !== "games"}>
             <ImportPanel onLoad={loadPgn} />
+            {user && accounts.length > 0 && (
+              <p className="muted small">Games from your saved accounts are added to their report after the review. <a href="#/home">Your home page</a></p>
+            )}
             {loadError && <p className="error">{loadError}</p>}
-            <button className="ghost" onClick={newBoard}>
+            <button className="ghost" onClick={() => newBoard()}>
               New empty board
             </button>
           </div>
@@ -481,6 +752,7 @@ export default function App() {
                 </div>
               </div>
             )}
+            {saveNote && <p className="save-note">{saveNote}</p>}
             {review && <ReviewSummary review={review} white={whiteName} black={blackName} />}
             {review && <EvalGraph review={review} ply={Math.min(ply, divergeAt)} onSelect={(p) => {
                   setLine(game.moves);
@@ -491,16 +763,7 @@ export default function App() {
               <button className="primary" disabled={!game.moves.length || progress !== null} onClick={() => startReview(game)}>
                 {review ? "Re-run review" : "Review game"}
               </button>
-              <label>
-                Depth
-                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
-                  {[10, 12, 14, 16, 18].map((d) => (
-                    <option key={d} value={d}>
-                      {d}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <span className="muted">Depth {depth} · change it in the engine panel</span>
               {inVariation && (
                 <button
                   onClick={() => {
@@ -540,9 +803,7 @@ function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameRe
   return (
     <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
       {info && (
-        <span className={`mc-badge badge-${review!.classification}`} style={{ background: info.color }}>
-          {info.symbol}
-        </span>
+        <Badge c={review!.classification} className="mc-badge" />
       )}
       <div className="mc-text">
         <div className="mc-title">
