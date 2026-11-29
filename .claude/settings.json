@@ -1,0 +1,14 @@
+{
+  "extraKnownMarketplaces": {
+    "taste-skill": {
+      "source": { "source": "github", "repo": "Leonxlnx/taste-skill" }
+    },
+    "21st-dev": {
+      "source": { "source": "github", "repo": "21st-dev/magic-mcp" }
+    }
+  },
+  "enabledPlugins": {
+    "taste-skill@taste-skill": true,
+    "21st@21st-dev": true
+  }
+}
