@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatScore, winPercent, type Score } from "../lib/engine";
 import type { MoveRec } from "../lib/game";
 import { CLASS_INFO, CLASS_ORDER, type Classification, type GameReview } from "../lib/review";
-import Badge from "./Badge";
+import { ClassIcon } from "./Badge";
 import { chessComArchives, chessComMonth, lichessGames, type GameSummary } from "../lib/importers";
 
 export function EvalBar({ score, orientation }: { score: Score | null; orientation: "w" | "b" }) {
@@ -23,7 +23,7 @@ export function EvalGraph({ review, ply, onSelect }: { review: GameReview; ply: 
   const pts = review.positions.map((p, i) => ({ x: (i / Math.max(1, review.positions.length - 1)) * W, y: H - (winPercent(p.score) / 100) * H }));
   const area = `M0,${H} ` + pts.map((p) => `L${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ") + ` L${W},${H} Z`;
   const line = pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const marks: Classification[] = ["brilliant", "great", "miss", "mistake", "blunder"];
+  const marks: Classification[] = ["brilliant", "great", "inaccuracy", "miss", "mistake", "blunder"];
   return (
     <svg
       className="eval-graph"
@@ -49,6 +49,8 @@ export function EvalGraph({ review, ply, onSelect }: { review: GameReview; ply: 
   );
 }
 
+const NOTABLE = new Set<Classification>(["brilliant", "great", "inaccuracy", "mistake", "miss", "blunder"]);
+
 export function MoveList({
   moves,
   ply,
@@ -62,6 +64,16 @@ export function MoveList({
   onSelect: (ply: number) => void;
   divergeAt: number;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  // Keep the current move visible without scrolling the whole page.
+  useEffect(() => {
+    const el = box.current;
+    const act = el?.querySelector<HTMLElement>(".mv.active");
+    if (!el || !act) return;
+    const top = act.offsetTop;
+    if (top < el.scrollTop + 4) el.scrollTop = Math.max(0, top - 30);
+    else if (top + act.offsetHeight > el.scrollTop + el.clientHeight - 4) el.scrollTop = top + act.offsetHeight - el.clientHeight + 30;
+  }, [ply, moves.length]);
   const rows = [];
   const startBlack = moves[0]?.color === "b";
   const offset = startBlack ? 1 : 0;
@@ -74,10 +86,8 @@ export function MoveList({
       const info = r ? CLASS_INFO[r.classification] : null;
       return (
         <button key={idx} className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`} onClick={() => onSelect(idx + 1)}>
-          {info && (
-            <Badge c={r!.classification} className="mv-badge" />
-          )}
-          {m.san}
+          {info && <ClassIcon c={r!.classification} className="mv-badge" />}
+          <span style={info && NOTABLE.has(r!.classification) ? { color: info.color } : undefined}>{m.san}</span>
         </button>
       );
     });
@@ -88,7 +98,7 @@ export function MoveList({
       </div>,
     );
   }
-  return <div className="move-list">{rows.length ? rows : <p className="muted">No moves yet. Import a game or make a move on the board.</p>}</div>;
+  return <div className="move-list" ref={box}>{rows.length ? rows : <p className="muted">No moves yet. Import a game or make a move on the board.</p>}</div>;
 }
 
 export function ReviewSummary({ review, white, black }: { review: GameReview; white: string; black: string }) {
@@ -113,7 +123,7 @@ export function ReviewSummary({ review, white, black }: { review: GameReview; wh
             <tr key={c}>
               <td className="ct-n">{review.counts.w[c]}</td>
               <td className="ct-label">
-                <Badge c={c} className="mv-badge" />
+                <ClassIcon c={c} className="mv-badge" />
                 {CLASS_INFO[c].label}
               </td>
               <td className="ct-n">{review.counts.b[c]}</td>

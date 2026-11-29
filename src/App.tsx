@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Board, { type Arrow, type BoardFx } from "./components/Board";
-import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary, type LoadMeta } from "./components/Panels";
+import { EvalBar, EvalGraph, ImportPanel, MoveList, type LoadMeta } from "./components/Panels";
 import { AuthView, HomeView, ReportView } from "./components/Home";
 import { api, type AppUser, type SavedAccount } from "./lib/api";
 import { summarizeGame } from "./lib/profile";
 import Teacher from "./components/Teacher";
-import Badge from "./components/Badge";
+import { ClassIcon } from "./components/Badge";
+import { Avatar, GameSummaryCard, type PlayerInfo } from "./components/ReviewPanel";
+import { fetchAvatar, sourceFromHeaders } from "./lib/avatars";
 import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type EngineResult, type Score } from "./lib/engine";
 import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
 import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
@@ -111,6 +113,10 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("games");
   const [loadError, setLoadError] = useState("");
   const [view, setView] = useState<View>(() => parseHash());
+  const [stage, setStage] = useState<"summary" | "moves">("summary");
+  const [avatars, setAvatars] = useState<{ w: string | null; b: string | null }>({ w: null, b: null });
+  const [explainReq, setExplainReq] = useState(0);
+  const [autoplay, setAutoplay] = useState(false);
   const [user, setUser] = useState<AppUser | null | undefined>(undefined);
   const [accounts, setAccounts] = useState<SavedAccount[]>([]);
   const [saveNote, setSaveNote] = useState("");
@@ -147,6 +153,8 @@ export default function App() {
   const reviewEngine = useRef<Engine | null>(null);
   const reviewSignal = useRef({ cancelled: false });
   const reviewDepthOverride = useRef<number | null>(null);
+  const pendingFlavor = useRef<EngineFlavor | undefined>(undefined);
+  const latestGame = useRef<GameData | null>(null);
   const fxKey = useRef(0);
 
   useEffect(() => save("rookwise.showBest2", showBest), [showBest]);
@@ -252,6 +260,17 @@ export default function App() {
     [line, ply, review, divergeAt, playFx],
   );
 
+  // Autoplay through the game in the review panel.
+  useEffect(() => {
+    if (!autoplay) return;
+    if (ply >= line.length || tab !== "review" || stage !== "moves") {
+      setAutoplay(false);
+      return;
+    }
+    const t = setTimeout(() => goTo(ply + 1), 1300);
+    return () => clearTimeout(t);
+  }, [autoplay, ply, line.length, goTo, tab, stage]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") return;
@@ -289,7 +308,8 @@ export default function App() {
     const signal = { cancelled: false };
     reviewSignal.current = signal;
     if (!g.moves.length) return;
-    const eng = getEngine(reviewEngine, fl ?? flavor);
+    const eng = getEngine(reviewEngine, fl ?? pendingFlavor.current ?? flavor);
+    pendingFlavor.current = undefined;
     setReview(null);
     setProgress(0);
     const d = reviewDepthOverride.current ?? depth;
@@ -354,7 +374,24 @@ export default function App() {
         setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this below the board.`);
       } else setEngineNote("");
       setTab("review");
-      startReview(g, pickedFlavor);
+      setStage("summary");
+      setReview(null);
+      setProgress(null);
+      reviewSignal.current.cancelled = true;
+      pendingFlavor.current = pickedFlavor;
+      // Profile pictures (Chess.com only; others get a placeholder).
+      setAvatars({ w: null, b: null });
+      const src = meta?.source === "chesscom" || meta?.source === "lichess" ? meta.source : sourceFromHeaders(g.headers);
+      const reqKey = g;
+      for (const side of ["w", "b"] as const) {
+        const name = g.headers[side === "w" ? "White" : "Black"];
+        if (name)
+          void fetchAvatar(src, name).then((url) => {
+            if (url && latestGame.current === reqKey) setAvatars((a) => ({ ...a, [side]: url }));
+          });
+      }
+      latestGame.current = g;
+      if (DEMO) startReview(g, pickedFlavor);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : "Couldn't read that PGN.");
     }
@@ -373,6 +410,9 @@ export default function App() {
     setProgress(null);
     setFx(null);
     setMe(null);
+    setStage("summary");
+    setAvatars({ w: null, b: null });
+    latestGame.current = g;
   }
 
   // Static preview build: open with a famous sample game already loaded.
@@ -417,9 +457,9 @@ export default function App() {
   const hdr = game.headers;
   const whiteName = hdr.White && hdr.White !== "?" ? hdr.White : "White";
   const blackName = hdr.Black && hdr.Black !== "?" ? hdr.Black : "Black";
-  const players = {
-    w: { name: whiteName, elo: hdr.WhiteElo },
-    b: { name: blackName, elo: hdr.BlackElo },
+  const players: { w: PlayerInfo; b: PlayerInfo } = {
+    w: { name: whiteName, elo: hdr.WhiteElo, avatar: avatars.w },
+    b: { name: blackName, elo: hdr.BlackElo, avatar: avatars.b },
   };
   const top = orientation === "w" ? "b" : "w";
   const bottom = orientation;
@@ -492,7 +532,7 @@ export default function App() {
 
   const PlayerBar = ({ side }: { side: "w" | "b" }) => (
     <div className={`player-bar ${status.turn === side && !status.over ? "to-move" : ""}`}>
-      <span className={`pdot ${side}`} />
+      <Avatar p={players[side]} color={side} size={28} />
       <span className="pname">{players[side].name}</span>
       {players[side].elo && <span className="pelo">{players[side].elo}</span>}
       {review && <span className="pacc">{(side === "w" ? review.accuracy.w : review.accuracy.b).toFixed(1)}%</span>}
@@ -728,7 +768,7 @@ export default function App() {
             </button>
           </nav>
 
-          {current && (
+          {current && !(tab === "review" && (stage === "summary" || !review)) && (
             <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} />
           )}
 
@@ -744,39 +784,103 @@ export default function App() {
           </div>
 
           <div className="tab-body" hidden={tab !== "review"}>
-            {progress !== null && (
-              <div className="progress">
-                <div className="progress-label">Reviewing with Stockfish… {Math.round(progress * 100)}%</div>
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${progress * 100}%` }} />
+            {saveNote && <p className="save-note">{saveNote}</p>}
+            {stage === "summary" || !review ? (
+              <>
+                <div className="gr-title">
+                  <span>Game Review</span>
+                  {review && progress === null && (
+                    <button className="link-btn" onClick={() => startReview(game)} title="Analyse again with the current engine settings">
+                      Re-run
+                    </button>
+                  )}
+                </div>
+                <GameSummaryCard
+                  players={players}
+                  me={me}
+                  review={review}
+                  progress={progress}
+                  moves={game.moves}
+                  engineLabel={`${(pendingFlavor.current ?? flavor) === "full" ? "Stockfish Full" : "Stockfish Lite"}, depth ${reviewDepthOverride.current ?? depth}`}
+                  onStart={() => startReview(game)}
+                  onReviewMoves={() => {
+                    setStage("moves");
+                    setLine(game.moves);
+                    if (ply === 0) goTo(1);
+                  }}
+                />
+              </>
+            ) : (
+              <div className="gr-moves">
+                <div className="gr-title">
+                  <button className="link-btn" onClick={() => setStage("summary")}>
+                    ‹ Summary
+                  </button>
+                  <span className="muted small">
+                    {whiteName} {review.accuracy.w.toFixed(1)} · {blackName} {review.accuracy.b.toFixed(1)}
+                  </span>
+                </div>
+                <div className="gr-actions">
+                  <button
+                    disabled={ply === 0}
+                    onClick={() => {
+                      setTab("coach");
+                      setExplainReq((n) => n + 1);
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2h5c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                    </svg>
+                    Explain
+                  </button>
+                  <button className="next-btn" disabled={ply >= line.length} onClick={() => goTo(ply + 1)}>
+                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                      <path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    Next
+                  </button>
+                </div>
+                {inVariation && (
+                  <button
+                    className="ghost"
+                    onClick={() => {
+                      setLine(game.moves);
+                      setPly(Math.min(divergeAt, game.moves.length));
+                      setFx(null);
+                    }}
+                  >
+                    ↩ Back to game
+                  </button>
+                )}
+                <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} />
+                <EvalGraph
+                  review={review}
+                  ply={Math.min(ply, divergeAt)}
+                  onSelect={(p) => {
+                    setLine(game.moves);
+                    setPly(Math.max(0, Math.min(game.moves.length, p)));
+                    setFx(null);
+                  }}
+                />
+                <div className="gr-nav">
+                  <button onClick={() => goTo(0)} title="Start">
+                    ⏮
+                  </button>
+                  <button onClick={() => goTo(ply - 1)} title="Back">
+                    ◀
+                  </button>
+                  <button className={autoplay ? "on" : ""} onClick={() => setAutoplay(!autoplay)} title={autoplay ? "Pause" : "Play through the game"}>
+                    {autoplay ? "⏸" : "▶"}
+                  </button>
+                  <button onClick={() => goTo(ply + 1)} title="Forward">
+                    ▷
+                  </button>
+                  <button onClick={() => goTo(line.length)} title="End">
+                    ⏭
+                  </button>
                 </div>
               </div>
             )}
-            {saveNote && <p className="save-note">{saveNote}</p>}
-            {review && <ReviewSummary review={review} white={whiteName} black={blackName} />}
-            {review && <EvalGraph review={review} ply={Math.min(ply, divergeAt)} onSelect={(p) => {
-                  setLine(game.moves);
-                  setPly(Math.max(0, Math.min(game.moves.length, p)));
-                  setFx(null);
-                }} />}
-            <div className="review-controls">
-              <button className="primary" disabled={!game.moves.length || progress !== null} onClick={() => startReview(game)}>
-                {review ? "Re-run review" : "Review game"}
-              </button>
-              <span className="muted">Depth {depth} · change it in the engine panel</span>
-              {inVariation && (
-                <button
-                  onClick={() => {
-                    setLine(game.moves);
-                    setPly(Math.min(divergeAt, game.moves.length));
-                    setFx(null);
-                  }}
-                >
-                  ↩ Back to game
-                </button>
-              )}
-            </div>
-            <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} />
           </div>
 
           <div className="tab-body" hidden={tab !== "coach"}>
@@ -787,6 +891,7 @@ export default function App() {
               buildMovePrompt={buildMovePrompt}
               buildGamePrompt={buildGamePrompt}
               buildPositionContext={buildPositionContext}
+              explainRequest={explainReq}
             />
           </div>
         </aside>
@@ -803,7 +908,7 @@ function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameRe
   return (
     <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
       {info && (
-        <Badge c={review!.classification} className="mc-badge" />
+        <ClassIcon c={review!.classification} className="mc-badge" />
       )}
       <div className="mc-text">
         <div className="mc-title">

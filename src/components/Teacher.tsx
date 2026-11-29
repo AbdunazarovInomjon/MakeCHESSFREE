@@ -35,7 +35,9 @@ export default function Teacher({
   buildMovePrompt,
   buildGamePrompt,
   buildPositionContext,
+  explainRequest = 0,
 }: {
+  explainRequest?: number;
   gameKey: string;
   canExplain: boolean;
   moveLabel: string | null;
@@ -65,6 +67,14 @@ export default function Teacher({
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "nearest" });
   }, [msgs]);
+
+  // "Explain" pressed in the review panel.
+  useEffect(() => {
+    if (!explainRequest) return;
+    const p = buildMovePrompt();
+    if (p) void send(p, `Explain ${moveLabel}`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [explainRequest]);
 
   async function send(content: string, display: string) {
     if (busy) return;
