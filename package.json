@@ -1,0 +1,45 @@
+{
+  "name": "rookwise",
+  "version": "0.1.0",
+  "description": "Rookwise: an open-source chess game review app with Stockfish analysis and an AI teacher",
+  "scripts": {
+    "postinstall": "node scripts/copy-engine.mjs",
+    "dev": "concurrently -k -n api,web \"tsx watch server/index.ts\" \"vite\"",
+    "build": "tsc && vite build",
+    "start": "NODE_ENV=production tsx server/index.ts",
+    "typecheck": "tsc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AbdunazarovInomjon/MakeCHESSFREE.git"
+  },
+  "license": "GPL-3.0-or-later",
+  "bugs": {
+    "url": "https://github.com/AbdunazarovInomjon/MakeCHESSFREE/issues"
+  },
+  "homepage": "https://github.com/AbdunazarovInomjon/MakeCHESSFREE#readme",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "chess.js": "^1.4.0",
+    "express": "^5.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "stockfish": "^19.0.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  },
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}

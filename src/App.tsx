@@ -1,0 +1,552 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Board, { type Arrow, type BoardFx } from "./components/Board";
+import { EvalBar, EvalGraph, ImportPanel, MoveList, ReviewSummary } from "./components/Panels";
+import Teacher from "./components/Teacher";
+import { Engine, formatScore, negate, type EngineResult, type Score } from "./lib/engine";
+import { emptyGame, gameStatus, kingSquare, parsePgn, pvToSan, tryMove, type GameData, type MoveRec } from "./lib/game";
+import { CLASS_INFO, reviewGame, type GameReview } from "./lib/review";
+import { isMuted, setMuted, sounds } from "./lib/sounds";
+
+type Tab = "games" | "review" | "coach";
+
+function moveLabel(m: MoveRec) {
+  const n = m.before.split(" ")[5] ?? "1";
+  return m.color === "w" ? `${n}. ${m.san}` : `${n}... ${m.san}`;
+}
+
+function movesText(moves: MoveRec[]) {
+  return moves.map((m, i) => (m.color === "w" ? moveLabel(m) : i === 0 ? moveLabel(m) : m.san)).join(" ");
+}
+
+function liveWhiteScore(r: EngineResult | null): Score | null {
+  const s = r?.lines[0]?.score;
+  if (!r || !s) return null;
+  return r.fen.split(" ")[1] === "w" ? s : negate(s);
+}
+
+function load<T>(k: string, d: T): T {
+  try {
+    const v = localStorage.getItem(k);
+    return v ? (JSON.parse(v) as T) : d;
+  } catch {
+    return d;
+  }
+}
+function save(k: string, v: unknown) {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {
+    /* ignore */
+  }
+}
+
+const DEMO = import.meta.env.VITE_DEMO === "1";
+const SAMPLE_PGN = `[Event "Paris"]
+[Date "1858.??.??"]
+[White "Paul Morphy"]
+[Black "Duke Karl / Count Isouard"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 d6 3. d4 Bg4 4. dxe5 Bxf3 5. Qxf3 dxe5 6. Bc4 Nf6 7. Qb3 Qe7 8. Nc3 c6 9. Bg5 b5 10. Nxb5 cxb5 11. Bxb5+ Nbd7 12. O-O-O Rd8 13. Rxd7 Rxd7 14. Rd1 Qe6 15. Bxd7+ Nxd7 16. Qb8+ Nxb8 17. Rd8# 1-0`;
+
+export default function App() {
+  const [game, setGame] = useState<GameData>(() => emptyGame());
+  const [gameKey, setGameKey] = useState("empty");
+  const [line, setLine] = useState<MoveRec[]>([]);
+  const [ply, setPly] = useState(0);
+  const [orientation, setOrientation] = useState<"w" | "b">("w");
+  const [me, setMe] = useState<"w" | "b" | null>(null);
+  const [review, setReview] = useState<GameReview | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [live, setLive] = useState<EngineResult | null>(null);
+  const [showBest, setShowBest] = useState(() => load("rookwise.showBest", true));
+  const [depth, setDepth] = useState(() => load("rookwise.depth", 14));
+  const [theme, setTheme] = useState(() => load("rookwise.theme", "walnut"));
+  const [muted, setMutedState] = useState(isMuted());
+  const [fx, setFx] = useState<BoardFx | null>(null);
+  const [tab, setTab] = useState<Tab>("games");
+  const [loadError, setLoadError] = useState("");
+
+  const liveEngine = useRef<Engine | null>(null);
+  const reviewEngine = useRef<Engine | null>(null);
+  const reviewSignal = useRef({ cancelled: false });
+  const fxKey = useRef(0);
+
+  useEffect(() => save("rookwise.showBest", showBest), [showBest]);
+  useEffect(() => save("rookwise.depth", depth), [depth]);
+  useEffect(() => save("rookwise.theme", theme), [theme]);
+
+  const fen = ply === 0 ? game.startFen : line[ply - 1].after;
+  const divergeAt = useMemo(() => {
+    let i = 0;
+    while (i < line.length && i < game.moves.length && line[i].uci === game.moves[i].uci) i++;
+    return i;
+  }, [line, game]);
+  const inVariation = divergeAt < line.length;
+
+  // Live engine analysis of the current position.
+  useEffect(() => {
+    if (!liveEngine.current) liveEngine.current = new Engine();
+    const eng = liveEngine.current;
+    setLive(null);
+    eng.stop();
+    if (gameStatus(fen).over) return;
+    let current = true;
+    void eng.analyze(fen, {
+      depth: 20,
+      multipv: 3,
+      onUpdate: (r) => {
+        if (current) setLive(r);
+      },
+    });
+    return () => {
+      current = false;
+    };
+  }, [fen]);
+
+  useEffect(
+    () => () => {
+      liveEngine.current?.destroy();
+      reviewEngine.current?.destroy();
+      liveEngine.current = null;
+      reviewEngine.current = null;
+    },
+    [],
+  );
+
+  const playFx = useCallback(
+    (moves: MoveRec[], p: number, rev: GameReview | null, div: number) => {
+      const m = moves[p - 1];
+      if (!m) return;
+      const st = gameStatus(m.after);
+      const key = ++fxKey.current;
+      if (st.mate) {
+        const loser = st.turn;
+        const winner = loser === "w" ? "b" : "w";
+        setFx({
+          key,
+          kind: "mate",
+          square: kingSquare(m.after, loser),
+          matedKing: kingSquare(m.after, loser),
+          winnerKing: kingSquare(m.after, winner),
+          winnerLabel: `${winner === "w" ? "White" : "Black"} wins`,
+        });
+        sounds.mate();
+        return;
+      }
+      const cls = rev && p - 1 < div ? rev.moves[p - 1]?.classification : undefined;
+      if (cls === "brilliant") sounds.brilliant();
+      else if (cls === "great") sounds.great();
+      else if (cls === "blunder") sounds.blunder();
+      else if (st.check) sounds.check();
+      else if (m.captured) sounds.capture();
+      else sounds.move();
+      if (cls && ["brilliant", "great", "best", "blunder", "mistake", "miss"].includes(cls)) setFx({ key, kind: cls, square: m.to });
+      else setFx(null);
+    },
+    [],
+  );
+
+  const goTo = useCallback(
+    (p: number) => {
+      const clamped = Math.max(0, Math.min(line.length, p));
+      if (clamped === ply + 1) playFx(line, clamped, review, divergeAt);
+      else setFx(null);
+      setPly(clamped);
+    },
+    [line, ply, review, divergeAt, playFx],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      if (e.key === "ArrowLeft") goTo(ply - 1);
+      else if (e.key === "ArrowRight") goTo(ply + 1);
+      else if (e.key === "ArrowUp" || e.key === "Home") goTo(0);
+      else if (e.key === "ArrowDown" || e.key === "End") goTo(line.length);
+      else if (e.key === "f") setOrientation((o) => (o === "w" ? "b" : "w"));
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [goTo, ply, line.length]);
+
+  function onMove(from: string, to: string, promotion?: string) {
+    const rec = tryMove(fen, from, to, promotion);
+    if (!rec) return false;
+    let next: MoveRec[];
+    if (line[ply]?.uci === rec.uci) next = line;
+    else next = [...line.slice(0, ply), rec];
+    setLine(next);
+    const div = (() => {
+      let i = 0;
+      while (i < next.length && i < game.moves.length && next[i].uci === game.moves[i].uci) i++;
+      return i;
+    })();
+    playFx(next, ply + 1, review, div);
+    setPly(ply + 1);
+    return true;
+  }
+
+  function startReview(g: GameData) {
+    reviewSignal.current.cancelled = true;
+    const signal = { cancelled: false };
+    reviewSignal.current = signal;
+    if (!g.moves.length) return;
+    if (!reviewEngine.current) reviewEngine.current = new Engine();
+    setReview(null);
+    setProgress(0);
+    void reviewGame(reviewEngine.current, g, {
+      depth,
+      signal,
+      onProgress: (d, t) => !signal.cancelled && setProgress(d / t),
+    }).then((r) => {
+      if (signal.cancelled || !r) return;
+      setReview(r);
+      setProgress(null);
+    });
+  }
+
+  function loadPgn(pgn: string, user?: string) {
+    try {
+      const g = parsePgn(pgn);
+      if (!g.moves.length) throw new Error("That PGN has no moves.");
+      setLoadError("");
+      setGame(g);
+      setGameKey(`${g.headers.White}-${g.headers.Black}-${g.headers.Date}-${g.moves.length}-${Date.now()}`);
+      setLine(g.moves);
+      setPly(0);
+      setFx(null);
+      const mine = user ? (g.headers.White?.toLowerCase() === user.toLowerCase() ? "w" : g.headers.Black?.toLowerCase() === user.toLowerCase() ? "b" : null) : null;
+      setMe(mine);
+      setOrientation(mine ?? "w");
+      setTab("review");
+      startReview(g);
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : "Couldn't read that PGN.");
+    }
+  }
+
+  function newBoard() {
+    reviewSignal.current.cancelled = true;
+    const g = emptyGame();
+    setGame(g);
+    setGameKey(`empty-${Date.now()}`);
+    setLine([]);
+    setPly(0);
+    setReview(null);
+    setProgress(null);
+    setFx(null);
+    setMe(null);
+  }
+
+  // Static preview build: open with a famous sample game already loaded.
+  const demoLoaded = useRef(false);
+  useEffect(() => {
+    if (DEMO && !demoLoaded.current) {
+      demoLoaded.current = true;
+      loadPgn(SAMPLE_PGN);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- derived view data ----
+  const current = ply > 0 ? line[ply - 1] : null;
+  const curReview = review && ply > 0 && ply - 1 < divergeAt ? review.moves[ply - 1] : null;
+  const liveScore = liveWhiteScore(live);
+  const status = gameStatus(fen);
+  const barScore: Score | null = status.mate
+    ? { type: "mate", value: status.turn === "w" ? -0.5 : 0.5 }
+    : status.draw
+      ? { type: "cp", value: 0 }
+      : (liveScore ?? (review && ply <= divergeAt ? review.positions[ply]?.score : null) ?? null);
+
+  const arrows: Arrow[] = [];
+  if (curReview && current && curReview.bestUci && !["best", "brilliant", "great", "forced", "excellent"].includes(curReview.classification)) {
+    arrows.push({ from: curReview.bestUci.slice(0, 2), to: curReview.bestUci.slice(2, 4), color: "#38bdf8", opacity: 0.55 });
+  }
+  if (showBest && live?.lines[0]?.pv[0] && !status.over) {
+    const u = live.lines[0].pv[0];
+    arrows.push({ from: u.slice(0, 2), to: u.slice(2, 4), color: "#22c55e", opacity: 0.8 });
+  }
+
+  const hdr = game.headers;
+  const whiteName = hdr.White && hdr.White !== "?" ? hdr.White : "White";
+  const blackName = hdr.Black && hdr.Black !== "?" ? hdr.Black : "Black";
+  const players = {
+    w: { name: whiteName, elo: hdr.WhiteElo },
+    b: { name: blackName, elo: hdr.BlackElo },
+  };
+  const top = orientation === "w" ? "b" : "w";
+  const bottom = orientation;
+
+  // ---- AI teacher prompt builders ----
+  const gameHeader = () => {
+    const meLine = me ? `The student played ${me === "w" ? "White" : "Black"}.` : "The student's color is unknown.";
+    return `Game: ${whiteName}${hdr.WhiteElo ? ` (${hdr.WhiteElo})` : ""} vs ${blackName}${hdr.BlackElo ? ` (${hdr.BlackElo})` : ""}${hdr.Result ? `, result ${hdr.Result}` : ""}${hdr.TimeControl ? `, time control ${hdr.TimeControl}` : ""}. ${meLine}`;
+  };
+
+  const buildMovePrompt = () => {
+    if (!current) return null;
+    const idx = ply - 1;
+    const parts = [gameHeader(), `Moves so far: ${movesText(line.slice(0, ply))}`, `Position before the move (FEN): ${current.before}`, `Move to explain: ${moveLabel(current)} (played by ${current.color === "w" ? "White" : "Black"}).`];
+    if (curReview && review) {
+      const before = review.positions[idx].score;
+      const after = review.positions[idx + 1].score;
+      parts.push(
+        `Stockfish (depth ${review.depth}) evaluation, White's point of view: before ${formatScore(before)}, after ${formatScore(after)}.`,
+        `Rookwise classified the move as: ${CLASS_INFO[curReview.classification].label} (the mover's winning chances dropped by ${curReview.loss.toFixed(1)} percentage points).${curReview.sacrifice ? " The move gives up material." : ""}`,
+        curReview.bestSan && curReview.bestUci !== current.uci
+          ? `Engine's best move instead: ${curReview.bestSan}. Best line: ${curReview.bestPvSan.join(" ")}.`
+          : "This was the engine's top choice.",
+        review.positions[idx + 1].pvSan.length ? `Engine's expected continuation after the played move: ${review.positions[idx + 1].pvSan.join(" ")}.` : "",
+      );
+    } else if (live?.lines.length) {
+      parts.push(
+        `Stockfish evaluation of the position after the move (White's point of view): ${formatScore(liveScore)} at depth ${live.depth}.`,
+        `Engine's best continuation from here: ${pvToSan(fen, live.lines[0].pv, 8).join(" ")}.`,
+      );
+    }
+    if (status.mate) parts.push("The move delivers checkmate.");
+    parts.push("Explain this move to me: what it does, whether it was good, what the better idea was (if any), and one lesson to remember.");
+    return parts.filter(Boolean).join("\n");
+  };
+
+  const buildGamePrompt = () => {
+    if (!game.moves.length) return null;
+    const parts = [gameHeader(), `Full game: ${movesText(game.moves)}`];
+    if (review) {
+      parts.push(`Accuracy: White ${review.accuracy.w.toFixed(1)}, Black ${review.accuracy.b.toFixed(1)}.`);
+      const key = review.moves
+        .map((r, i) => ({ r, m: game.moves[i], i }))
+        .filter(({ r }) => ["brilliant", "great", "inaccuracy", "mistake", "miss", "blunder"].includes(r.classification))
+        .slice(0, 25)
+        .map(
+          ({ r, m, i }) =>
+            `- ${moveLabel(m)}: ${CLASS_INFO[r.classification].label}; eval ${formatScore(review.positions[i].score)} → ${formatScore(review.positions[i + 1].score)}${r.bestSan && r.bestUci !== m.uci ? `; best was ${r.bestSan}` : ""}`,
+        );
+      if (key.length) parts.push(`Key moments found by Stockfish:\n${key.join("\n")}`);
+    }
+    parts.push(
+      `Give me a short review of this game${me ? " from my side" : ""}: how the opening went, the 2-3 turning points, and the 3 most useful lessons to practice. Keep it under 250 words.`,
+    );
+    return parts.join("\n");
+  };
+
+  const buildPositionContext = () => {
+    const parts = [gameHeader(), `Moves so far: ${line.length ? movesText(line.slice(0, ply)) : "(none)"}`, `Current position (FEN): ${fen}. ${status.turn === "w" ? "White" : "Black"} to move.`];
+    if (live?.lines.length) {
+      parts.push(
+        `Stockfish (depth ${live.depth}) top lines, White's point of view:\n` +
+          live.lines
+            .map((l) => `- ${formatScore(live.fen.split(" ")[1] === "w" ? l.score : negate(l.score))}: ${pvToSan(fen, l.pv, 8).join(" ")}`)
+            .join("\n"),
+      );
+    }
+    return parts.join("\n");
+  };
+
+  const PlayerBar = ({ side }: { side: "w" | "b" }) => (
+    <div className={`player-bar ${status.turn === side && !status.over ? "to-move" : ""}`}>
+      <span className={`pdot ${side}`} />
+      <span className="pname">{players[side].name}</span>
+      {players[side].elo && <span className="pelo">{players[side].elo}</span>}
+      {review && <span className="pacc">{(side === "w" ? review.accuracy.w : review.accuracy.b).toFixed(1)}%</span>}
+      {me === side && <span className="you">you</span>}
+    </div>
+  );
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <span className="logo">
+            <img src={`${import.meta.env.BASE_URL}pieces/cburnett/wR.svg`} alt="" />
+          </span>
+          <span className="brand-name">Rookwise</span>
+          <span className="brand-tag">game review · engine · coach</span>
+        </div>
+        <div className="top-controls">
+          <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Board theme">
+            <option value="walnut">Walnut</option>
+            <option value="slate">Slate</option>
+            <option value="rose">Rosewood</option>
+            <option value="ice">Glacier</option>
+          </select>
+          <button
+            className="icon-btn"
+            title={muted ? "Unmute" : "Mute"}
+            onClick={() => {
+              setMuted(!muted);
+              setMutedState(!muted);
+            }}
+          >
+            {muted ? "🔇" : "🔊"}
+          </button>
+        </div>
+      </header>
+
+      {DEMO && (
+        <p className="demo-note">
+          Preview version with a sample game (Morphy's Opera Game, 1858). Use ▶ or the arrow keys to step through it, or paste your own PGN under Games. Chess.com and Lichess import and Coach Rook work in the full app you run locally.
+        </p>
+      )}
+      <main className="layout">
+        <section className="board-col">
+          <PlayerBar side={top} />
+          <div className="board-row">
+            <EvalBar score={barScore} orientation={orientation} />
+            <Board
+              fen={fen}
+              orientation={orientation}
+              lastMove={current ? { from: current.from, to: current.to } : null}
+              arrows={arrows}
+              badge={curReview && current ? { square: current.to, classification: curReview.classification } : null}
+              fx={fx}
+              onMove={onMove}
+              theme={theme}
+            />
+          </div>
+          <PlayerBar side={bottom} />
+
+          <div className="nav">
+            <button onClick={() => goTo(0)} title="Start (↑)">⏮</button>
+            <button onClick={() => goTo(ply - 1)} title="Back (←)">◀</button>
+            <button onClick={() => goTo(ply + 1)} title="Forward (→)">▶</button>
+            <button onClick={() => goTo(line.length)} title="End (↓)">⏭</button>
+            <button onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">⇅</button>
+            <label className="toggle">
+              <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Best-move arrow
+            </label>
+          </div>
+
+          <div className="engine-lines">
+            <div className="el-head">
+              <span>Stockfish 19</span>
+              <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `depth ${live.depth}` : "thinking…"}</span>
+            </div>
+            {!status.over &&
+              live?.lines.map((l) => {
+                const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
+                return (
+                  <div className="el-line" key={l.multipv}>
+                    <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
+                    <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
+                  </div>
+                );
+              })}
+          </div>
+        </section>
+
+        <aside className="side">
+          <nav className="tabs">
+            <button className={tab === "games" ? "on" : ""} onClick={() => setTab("games")}>
+              Games
+            </button>
+            <button className={tab === "review" ? "on" : ""} onClick={() => setTab("review")}>
+              Review
+            </button>
+            <button className={tab === "coach" ? "on" : ""} onClick={() => setTab("coach")}>
+              Coach
+            </button>
+          </nav>
+
+          {current && (
+            <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} />
+          )}
+
+          <div className="tab-body" hidden={tab !== "games"}>
+            <ImportPanel onLoad={loadPgn} />
+            {loadError && <p className="error">{loadError}</p>}
+            <button className="ghost" onClick={newBoard}>
+              New empty board
+            </button>
+          </div>
+
+          <div className="tab-body" hidden={tab !== "review"}>
+            {progress !== null && (
+              <div className="progress">
+                <div className="progress-label">Reviewing with Stockfish… {Math.round(progress * 100)}%</div>
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${progress * 100}%` }} />
+                </div>
+              </div>
+            )}
+            {review && <ReviewSummary review={review} white={whiteName} black={blackName} />}
+            {review && <EvalGraph review={review} ply={Math.min(ply, divergeAt)} onSelect={(p) => {
+                  setLine(game.moves);
+                  setPly(Math.max(0, Math.min(game.moves.length, p)));
+                  setFx(null);
+                }} />}
+            <div className="review-controls">
+              <button className="primary" disabled={!game.moves.length || progress !== null} onClick={() => startReview(game)}>
+                {review ? "Re-run review" : "Review game"}
+              </button>
+              <label>
+                Depth
+                <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
+                  {[10, 12, 14, 16, 18].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {inVariation && (
+                <button
+                  onClick={() => {
+                    setLine(game.moves);
+                    setPly(Math.min(divergeAt, game.moves.length));
+                    setFx(null);
+                  }}
+                >
+                  ↩ Back to game
+                </button>
+              )}
+            </div>
+            <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} />
+          </div>
+
+          <div className="tab-body" hidden={tab !== "coach"}>
+            <Teacher
+              gameKey={gameKey}
+              canExplain={ply > 0}
+              moveLabel={current ? moveLabel(current) : null}
+              buildMovePrompt={buildMovePrompt}
+              buildGamePrompt={buildGamePrompt}
+              buildPositionContext={buildPositionContext}
+            />
+          </div>
+        </aside>
+      </main>
+      <footer className="foot">
+        Rookwise is open source (GPL-3.0). Engine: Stockfish 19 via stockfish.js. Pieces: Colin M.L. Burnett (GPLv2+). Games are loaded through the public Chess.com and Lichess APIs.
+      </footer>
+    </div>
+  );
+}
+
+function MoveCard({ move, review, label, mate }: { move: MoveRec; review: GameReview["moves"][number] | null; label: string; mate: boolean }) {
+  const info = review ? CLASS_INFO[review.classification] : null;
+  return (
+    <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
+      {info && (
+        <span className={`mc-badge badge-${review!.classification}`} style={{ background: info.color }}>
+          {info.symbol}
+        </span>
+      )}
+      <div className="mc-text">
+        <div className="mc-title">
+          <strong>{label}</strong> {info ? <span style={{ color: info.color }}>is {/^[aeiou]/i.test(info.label) ? "an" : "a"} {info.label.toLowerCase()} move</span> : mate ? "delivers checkmate" : null}
+          {mate && info ? " · checkmate" : ""}
+        </div>
+        {review && review.bestSan && review.bestUci !== move.uci && !["brilliant", "great", "best", "forced"].includes(review.classification) && (
+          <div className="mc-sub">
+            Best was <strong>{review.bestSan}</strong> <span className="muted">{review.bestPvSan.slice(1, 6).join(" ")}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
