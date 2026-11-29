@@ -229,7 +229,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     <div className={`board-wrap theme-${theme} pieces-${pieceSet}`}>
       <div
         ref={boardRef}
-        className={`board ${fx?.kind === "blunder" ? `shake-${fx.key % 2}` : fx?.kind === "brilliant" || fx?.kind === "great" ? `pop-${fx.key % 2}` : ""}`}
+        className={`board ${fx?.kind === "brilliant" ? `land-${fx.key % 2}` : ""}`}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onContextMenu={(e) => e.preventDefault()}
@@ -241,20 +241,21 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           const dragging = drag?.id === p.id;
           const mated = fx?.kind === "mate" && fx.matedKing === p.square && p.type === "k";
           const winner = fx?.kind === "mate" && fx.winnerKing === p.square && p.type === "k";
+          const anim = fx && fx.square === p.square && (fx.kind === "brilliant" || fx.kind === "great" || fx.kind === "blunder") ? fx.kind : null;
           const style: React.CSSProperties = dragging
             ? { left: 0, top: 0, transform: `translate(calc(${drag!.x}px - 50%), calc(${drag!.y}px - 50%))`, transition: "none", zIndex: 30 }
             : { left: `${x * 12.5}%`, top: `${y * 12.5}%`, ...(noSlide === p.id ? { transition: "none" } : {}) };
           return (
             <div
               key={p.id}
-              className={`piece ${dragging ? "dragging" : ""} ${mated ? "mated" : ""} ${winner ? "winner" : ""}`}
+              className={`piece ${dragging ? "dragging" : ""} ${mated ? "mated" : ""} ${winner ? "winner" : ""} ${anim && !dragging ? `anim-${anim}` : ""}`}
               style={style}
               onPointerDown={(e) => onPointerDown(e, p)}
               onClick={() => {
                 if (selected && selected !== p.square) onSquareClick(p.square);
               }}
             >
-              <img src={pieceUrl(pieceSet, p.color, p.type)} alt={`${p.color}${p.type}`} draggable={false} />
+              <img key={anim ? fx!.key : "still"} src={pieceUrl(pieceSet, p.color, p.type)} alt={`${p.color}${p.type}`} draggable={false} />
               {mated && <span key={fx!.key} className="mate-x">#</span>}
             </div>
           );
@@ -312,6 +313,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           </div>
         )}
 
+        {fx && fx.kind === "blunder" && fxSquare && <BlunderCracks key={`u${fx.key}`} x={fxSquare.x} y={fxSquare.y} />}
         {fx && fx.kind && fxSquare && <FxLayer key={fx.key} fx={fx} x={fxSquare.x} y={fxSquare.y} />}
         {fx && fx.kind === "mate" && <MateBanner key={`mate-${fx.key}`} label={fx.winnerLabel ?? "Checkmate"} />}
 
@@ -343,25 +345,41 @@ function FxLayer({ fx, x, y }: { fx: BoardFx; x: number; y: number }) {
   const kind = fx.kind!;
   const style = { left: `${x * 12.5}%`, top: `${y * 12.5}%` };
   const edge = `${y < 1 ? " near-top" : ""}${x < 1 ? " near-left" : x > 6 ? " near-right" : ""}`;
-  if (kind === "brilliant" || kind === "great") {
-    const n = kind === "brilliant" ? 12 : 8;
+  if (kind === "brilliant") {
+    // "Royal Awakening": the piece jumps and lands (see .anim-brilliant), then a turquoise
+    // shockwave with glowing particles, and a wisp of smoke before it fades.
     return (
-      <div className={`fx fx-${kind}${edge}`} style={style}>
-        <div className="fx-flash" />
-        <svg className="rays" viewBox="0 0 100 100">
-          {Array.from({ length: n }).map((_, i) => {
-            const a = ((360 / n) * i * Math.PI) / 180;
-            const r0 = 30;
-            const r1 = i % 2 ? 62 : 80;
-            return <line key={i} x1={50 + r0 * Math.cos(a)} y1={50 + r0 * Math.sin(a)} x2={50 + r1 * Math.cos(a)} y2={50 + r1 * Math.sin(a)} />;
-          })}
-        </svg>
-        <div className="fx-ring" />
-        {kind === "brilliant" &&
-          Array.from({ length: 12 }).map((_, i) => (
-            <span key={i} className="spark" style={{ ["--a" as string]: `${30 * i}deg`, ["--d" as string]: `${0.6 + (i % 3) * 0.25}` }} />
-          ))}
-        <div className="fx-label">{kind === "brilliant" ? "Brilliant!!" : "Great move!"}</div>
+      <div className={"fx fx-brilliant" + edge} style={style}>
+        <div className="land-flash" />
+        <div className="shock" />
+        <div className="shock s2" />
+        {Array.from({ length: 16 }).map((_, i) => (
+          <span key={i} className="mote" style={{ ["--a" as string]: `${22.5 * i + (i % 2) * 8}deg`, ["--d" as string]: `${0.75 + (i % 4) * 0.22}` }} />
+        ))}
+        {Array.from({ length: 7 }).map((_, i) => (
+          <span key={`s${i}`} className="smoke" style={{ ["--a" as string]: `${(360 / 7) * i + 12}deg`, ["--s" as string]: `${0.8 + (i % 3) * 0.2}` }} />
+        ))}
+        <div className="fx-label">Brilliant!!</div>
+      </div>
+    );
+  }
+  if (kind === "great") {
+    // "Rising Power": the piece levitates (see .anim-great) and releases a blue energy pulse.
+    return (
+      <div className={"fx fx-great" + edge} style={style}>
+        <div className="aura" />
+        <div className="pulse" />
+        <div className="pulse p2" />
+        <div className="pulse p3" />
+        <div className="fx-label">Great move!</div>
+      </div>
+    );
+  }
+  if (kind === "blunder") {
+    // "Fallen Pride": the piece trembles (see .anim-blunder); cracks are drawn under it by BlunderCracks.
+    return (
+      <div className={"fx fx-blunder" + edge} style={style}>
+        <div className="fx-label">Blunder??</div>
       </div>
     );
   }
@@ -372,16 +390,11 @@ function FxLayer({ fx, x, y }: { fx: BoardFx; x: number; y: number }) {
       </div>
     );
   }
-  if (kind === "blunder" || kind === "mistake" || kind === "miss") {
+  if (kind === "mistake" || kind === "miss") {
     return (
-      <div className={`fx fx-${kind === "blunder" ? "blunder" : "mistake"}${edge}`} style={style}>
+      <div className={`fx fx-mistake${edge}`} style={style}>
         <div className="fx-flash" />
-        {kind === "blunder" && (
-          <svg className="crack" viewBox="0 0 100 100">
-            <path d="M50 50 L20 12 M50 50 L88 30 M50 50 L70 92 M50 50 L8 66 M50 50 L58 4 M33 30 L22 34 M72 40 L80 52 M60 72 L48 80" />
-          </svg>
-        )}
-        <div className="fx-label">{kind === "blunder" ? "Blunder??" : kind === "miss" ? "Missed it" : "Mistake?"}</div>
+        <div className="fx-label">{kind === "miss" ? "Missed it" : "Mistake?"}</div>
       </div>
     );
   }
@@ -395,6 +408,21 @@ function FxLayer({ fx, x, y }: { fx: BoardFx; x: number; y: number }) {
     );
   }
   return null;
+}
+
+/** Crimson cracks spreading over the square, drawn underneath the trembling piece. */
+function BlunderCracks({ x, y }: { x: number; y: number }) {
+  return (
+    <div className="fx-under" style={{ left: `${x * 12.5}%`, top: `${y * 12.5}%` }}>
+      <div className="blood-glow" />
+      <svg className="cracks" viewBox="0 0 100 100">
+        <path className="c1" d="M50 62 L38 44 L24 40 L10 22 M38 44 L34 26 L40 8" />
+        <path className="c2" d="M50 62 L66 50 L80 52 L94 36 M66 50 L72 30 L88 16" />
+        <path className="c3" d="M50 62 L44 80 L30 88 L18 98 M44 80 L52 96" />
+        <path className="c4" d="M50 62 L68 74 L76 92 M68 74 L92 78 M24 40 L6 48 M80 52 L96 62" />
+      </svg>
+    </div>
+  );
 }
 
 function MateBanner({ label }: { label: string }) {
