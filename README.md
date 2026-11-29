@@ -29,6 +29,17 @@ npm run build
 npm start            # serves the built app and the API on http://localhost:8787
 ```
 
+### Put it online (Render)
+
+The repo includes a `render.yaml`, so Render can host the whole app (website, engine and AI coach) as one public site that works on any device:
+
+1. Sign in at [render.com](https://render.com) with GitHub.
+2. Click **New → Blueprint** and pick this repository.
+3. When asked, paste your `ANTHROPIC_API_KEY`. It stays on the server and never reaches visitors' browsers.
+4. Click **Apply**. After a few minutes the site is live at `https://rookwise-xxxx.onrender.com`.
+
+Render redeploys automatically on every push to `main`. On the free plan the site sleeps when idle and takes ~30 seconds to wake up on the first visit. The coach is limited to `TEACHER_RATE_LIMIT` questions per visitor per hour (30 by default) to protect your API budget.
+
 ### Environment variables
 
 | Variable | Default | Purpose |
@@ -36,6 +47,7 @@ npm start            # serves the built app and the API on http://localhost:8787
 | `ANTHROPIC_API_KEY` | (none) | Enables the AI teacher. The key stays on the server. |
 | `TEACHER_MODEL` | `claude-opus-5-5` | Claude model used by the teacher. |
 | `TEACHER_EFFORT` | `medium` | `low`, `medium` or `high`. Lower is faster and cheaper. |
+| `TEACHER_RATE_LIMIT` | `30` | Coach requests allowed per visitor per hour. |
 | `PORT` | `8787` | API/production server port. |
 
 The teacher request enables the API's server-side fallback (`fallbacks: "default"`), so if a safety classifier declines a request it is retried on a suitable fallback model automatically.

@@ -35,7 +35,25 @@ How to teach:
 type Msg = { role: "user" | "assistant"; content: string };
 
 const app = express();
+app.set("trust proxy", 1); // behind Render/other hosting proxies, so req.ip is the visitor
 app.use(express.json({ limit: "200kb" }));
+
+// Simple per-visitor rate limit for the AI teacher, so a public site can't run up the API bill.
+const LIMIT = Number(process.env.TEACHER_RATE_LIMIT || 30); // requests per window
+const WINDOW_MS = 60 * 60 * 1000;
+const hits = new Map<string, number[]>();
+function allowTeacher(ip: string): boolean {
+  const now = Date.now();
+  const list = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (list.length >= LIMIT) {
+    hits.set(ip, list);
+    return false;
+  }
+  list.push(now);
+  hits.set(ip, list);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.some((t) => now - t < WINDOW_MS)) hits.delete(k);
+  return true;
+}
 
 app.get("/api/health", (_req, res) => {
   res.json({ ok: true, teacher: Boolean(process.env.ANTHROPIC_API_KEY), model: MODEL });
@@ -44,6 +62,10 @@ app.get("/api/health", (_req, res) => {
 app.post("/api/teacher", async (req, res) => {
   if (!process.env.ANTHROPIC_API_KEY) {
     res.status(503).type("text/plain").send("The AI teacher needs an ANTHROPIC_API_KEY. Add it to the .env file and restart the server.");
+    return;
+  }
+  if (!allowTeacher(req.ip ?? "unknown")) {
+    res.status(429).type("text/plain").send("You've asked the coach a lot this hour. Please try again a bit later.");
     return;
   }
   const raw = Array.isArray(req.body?.messages) ? req.body.messages : [];
