@@ -29,6 +29,13 @@ interface Props {
   fx?: BoardFx | null;
   onMove?: (from: string, to: string, promotion?: string) => boolean;
   theme?: string;
+  pieceSet?: string;
+}
+
+const PIECE_EXT: Record<string, string> = { cburnett: "svg", carved: "png" };
+export function pieceUrl(set: string, color: string, type: string) {
+  const s = PIECE_EXT[set] ? set : "carved";
+  return `${import.meta.env.BASE_URL}pieces/${s}/${color}${type.toUpperCase()}.${PIECE_EXT[s]}`;
 }
 
 interface Piece {
@@ -94,7 +101,7 @@ export function squareXY(square: string, orientation: "w" | "b") {
   return orientation === "w" ? { x: f, y: 7 - r } : { x: 7 - f, y: r };
 }
 
-export default function Board({ fen, orientation, lastMove, arrows = [], badge, fx, onMove, theme = "walnut" }: Props) {
+export default function Board({ fen, orientation, lastMove, arrows = [], badge, fx, onMove, theme = "vintage", pieceSet = "carved" }: Props) {
   const [pieces, setPieces] = useState<Piece[]>(() => reconcile([], fen));
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: number; from: string; x: number; y: number } | null>(null);
@@ -218,7 +225,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
   const badgeXY = badge ? squareXY(badge.square, orientation) : null;
 
   return (
-    <div className={`board-wrap theme-${theme}`}>
+    <div className={`board-wrap theme-${theme} pieces-${pieceSet}`}>
       <div
         ref={boardRef}
         className={`board ${shake ? "shake-" + (shake % 2) : ""}`}
@@ -246,7 +253,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
                 if (selected && selected !== p.square) onSquareClick(p.square);
               }}
             >
-              <img src={`${import.meta.env.BASE_URL}pieces/cburnett/${p.color}${p.type.toUpperCase()}.svg`} alt={`${p.color}${p.type}`} draggable={false} />
+              <img src={pieceUrl(pieceSet, p.color, p.type)} alt={`${p.color}${p.type}`} draggable={false} />
               {mated && <span key={fx!.key} className="mate-x">#</span>}
             </div>
           );
@@ -320,7 +327,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
                     onMove?.(from, to, t);
                   }}
                 >
-                  <img src={`${import.meta.env.BASE_URL}pieces/cburnett/${promo.color}${t.toUpperCase()}.svg`} alt={t} />
+                  <img src={pieceUrl(pieceSet, promo.color, t)} alt={t} />
                 </button>
               ))}
             </div>

@@ -61,7 +61,8 @@ export default function App() {
   const [live, setLive] = useState<EngineResult | null>(null);
   const [showBest, setShowBest] = useState(() => load("rookwise.showBest", true));
   const [depth, setDepth] = useState(() => load("rookwise.depth", 14));
-  const [theme, setTheme] = useState(() => load("rookwise.theme", "walnut"));
+  const [theme, setTheme] = useState(() => load("rookwise.theme2", "vintage"));
+  const [pieceSet, setPieceSet] = useState(() => load("rookwise.pieces", "carved"));
   const [muted, setMutedState] = useState(isMuted());
   const [fx, setFx] = useState<BoardFx | null>(null);
   const [tab, setTab] = useState<Tab>("games");
@@ -74,7 +75,8 @@ export default function App() {
 
   useEffect(() => save("rookwise.showBest", showBest), [showBest]);
   useEffect(() => save("rookwise.depth", depth), [depth]);
-  useEffect(() => save("rookwise.theme", theme), [theme]);
+  useEffect(() => save("rookwise.theme2", theme), [theme]);
+  useEffect(() => save("rookwise.pieces", pieceSet), [pieceSet]);
 
   const fen = ply === 0 ? game.startFen : line[ply - 1].after;
   const divergeAt = useMemo(() => {
@@ -369,10 +371,15 @@ export default function App() {
         </div>
         <div className="top-controls">
           <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Board theme">
+            <option value="vintage">Vintage</option>
             <option value="walnut">Walnut</option>
             <option value="slate">Slate</option>
             <option value="rose">Rosewood</option>
             <option value="ice">Glacier</option>
+          </select>
+          <select value={pieceSet} onChange={(e) => setPieceSet(e.target.value)} title="Pieces">
+            <option value="carved">Carved pieces</option>
+            <option value="cburnett">Classic pieces</option>
           </select>
           <button
             className="icon-btn"
@@ -406,6 +413,7 @@ export default function App() {
               fx={fx}
               onMove={onMove}
               theme={theme}
+              pieceSet={pieceSet}
             />
           </div>
           <PlayerBar side={bottom} />
