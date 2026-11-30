@@ -8,3 +8,9 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </StrictMode>,
 );
+
+// Tell the welcome intro in index.html that the app is on screen, so it can fade away.
+requestAnimationFrame(() => {
+  (window as unknown as { __rookwiseReady?: boolean }).__rookwiseReady = true;
+  window.dispatchEvent(new Event("rookwise:ready"));
+});
