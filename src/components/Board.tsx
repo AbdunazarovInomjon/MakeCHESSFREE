@@ -143,8 +143,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     const img = piece?.querySelector<HTMLElement>("img");
     if (!board || !piece || !img || !stageRef.current || !underRef.current) return;
     const { x, y } = squareXY(fxSq, orientation);
-    const sliding = piece.getAnimations().some((a) => typeof CSSTransition !== "undefined" && a instanceof CSSTransition);
-    const stop = playMoveFx({ kind: fxKind, board, piece, img, stage: stageRef.current, under: underRef.current, col: x, row: y, wait: sliding ? 180 : 0, knock: !selected && !drag });
+    const stop = playMoveFx({ kind: fxKind, board, piece, img, stage: stageRef.current, under: underRef.current, col: x, row: y, knock: !selected && !drag });
     fxStop.current = stop;
     fxPlayed.current = { key: fx.key, orientation };
     return () => {

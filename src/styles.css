@@ -1906,7 +1906,7 @@ button.primary.big {
 }
 .gr-nav {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(6, 1fr);
   gap: 6px;
 }
 .gr-nav button {
@@ -2281,11 +2281,14 @@ button.el-line:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.03);
 }
 
-/* The board banner drops in once: no overshoot and no endless glow. */
+/* The board banner drops in once: no overshoot, no endless glow, and no square behind it. */
 .board .move-badge,
 .board .move-badge.badge-brilliant {
   animation: badge-drop 0.26s cubic-bezier(0.25, 1, 0.5, 1) both;
   filter: none;
+  background: none !important;
+  box-shadow: none !important;
+  border: none;
 }
 @keyframes badge-drop {
   from {
@@ -2598,34 +2601,24 @@ button.el-line:hover:not(:disabled) {
   border-radius: 50%;
   background: radial-gradient(closest-side, rgba(214, 244, 240, 0.6), rgba(170, 226, 220, 0.22) 60%, rgba(170, 226, 220, 0) 100%);
 }
-.fx-cracks {
+.fx-ring-c.white {
+  stroke: rgba(255, 255, 255, 0.85);
+}
+.fx-mote.white {
+  background: #fff;
+  box-shadow: 0 0 5px 2px rgba(180, 250, 244, 0.9);
+}
+.fx-floor.fx-flash-teal {
+  inset: -40%;
+  background: radial-gradient(closest-side, rgba(255, 255, 255, 0.95), rgba(150, 240, 230, 0.7) 30%, rgba(46, 196, 182, 0.25) 60%, rgba(46, 196, 182, 0) 100%);
+}
+/* A glow in the shape of the piece, behind it (the .piece is its own stacking context). */
+.fx-aura {
   position: absolute;
-  left: -12%;
-  top: -12%;
-  width: 124%;
-  height: 124%;
-  overflow: visible;
-}
-.crack-gap,
-.crack-seam {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  vector-effect: non-scaling-stroke;
-}
-.crack-gap {
-  stroke: #2a0508;
-  stroke-width: 3.2px;
-}
-.crack-seam {
-  stroke: #e0364c;
-  stroke-width: 1.2px;
-}
-.fx-tint {
-  position: absolute;
-  inset: 0;
+  inset: -9%;
+  z-index: -1;
   pointer-events: none;
-  background: #3a050c;
+  filter: blur(3px);
   -webkit-mask-image: var(--piece);
   mask-image: var(--piece);
   -webkit-mask-size: contain;
@@ -2635,15 +2628,48 @@ button.el-line:hover:not(:disabled) {
   -webkit-mask-position: center;
   mask-position: center;
 }
-.fx-wash {
+.fx-aura.teal {
+  background: #7ff0e4;
+}
+.fx-aura.blue {
+  background: #8fc0ff;
+}
+/* Magic circle under the destination square. */
+.fx-circle .fx-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.fx-circle .mc-line,
+.fx-circle .mc-runes,
+.fx-circle .mc-glyph {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fx-circle.teal .mc-line,
+.fx-circle.teal .mc-glyph {
+  stroke: #8ff3e8;
+  stroke-width: 1.8px;
+}
+.fx-circle .mc-line.thin {
+  stroke-width: 1.1px;
+}
+.fx-circle.teal .mc-runes {
+  stroke: rgba(143, 243, 232, 0.75);
+  stroke-width: 4px;
+  stroke-dasharray: 2 3;
+}
+.fx-orbit {
   position: absolute;
   inset: 0;
 }
-.fx-wash.mistake {
-  background: rgba(232, 137, 58, 0.55);
-}
-.fx-wash.miss {
-  background: rgba(207, 106, 134, 0.55);
+.fx-spiral {
+  fill: none;
+  stroke: #cfe3ff;
+  stroke-width: 1.6px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
 }
 
 @media (prefers-reduced-motion: reduce) {

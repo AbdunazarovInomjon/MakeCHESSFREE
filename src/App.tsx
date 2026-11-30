@@ -113,6 +113,9 @@ export default function App() {
   const [pieceSet, setPieceSet] = useState(() => load("rookwise.pieces", "carved"));
   const [muted, setMutedState] = useState(isMuted());
   const [fx, setFx] = useState<BoardFx | null>(null);
+  const [fxOn, setFxOn] = useState(() => load("rookwise.fx", true));
+  // Moves whose animation already played, so stepping back and forth doesn't repeat it.
+  const fxPlayed = useRef(new Set<string>());
   const [tab, setTab] = useState<Tab>("games");
   const [loadError, setLoadError] = useState("");
   const [view, setView] = useState<View>(() => parseHash());
@@ -122,6 +125,9 @@ export default function App() {
   const [autoplay, setAutoplay] = useState(false);
   const [varClass, setVarClass] = useState<Record<string, MoveReview>>({});
   const liveCache = useRef(new Map<string, EngineResult>());
+  useEffect(() => {
+    fxPlayed.current.clear();
+  }, [gameKey]);
   const classDepth = Math.min(depth, 16);
   const [engineOpen, setEngineOpen] = useState(() => load("rookwise.engineOpen", true));
   useEffect(() => save("rookwise.engineOpen", engineOpen), [engineOpen]);
@@ -224,13 +230,13 @@ export default function App() {
     const r = classifyMove(m, positionFromResult(m.before, before), positionFromResult(fen, after), { prev });
     setVarClass((v) => ({ ...v, [key]: r }));
     const c = r.classification;
-    if (!gameStatus(fen).mate && ["brilliant", "great", "best", "blunder", "mistake", "miss"].includes(c)) {
-      setFx({ key: ++fxKey.current, kind: c as BoardFx["kind"], square: m.to });
+    if (!gameStatus(fen).mate && (c === "brilliant" || c === "great") && !fxPlayed.current.has(key)) {
+      fxPlayed.current.add(key);
+      if (fxOn) setFx({ key: ++fxKey.current, kind: c, square: m.to });
       if (c === "brilliant") sounds.brilliant();
-      else if (c === "great") sounds.great();
-      else if (c === "blunder") sounds.blunder();
-    }
-  }, [live, fen, ply, line, divergeAt, varClass, review, classDepth]);
+      else sounds.great();
+    } else if (c === "blunder") sounds.blunder();
+  }, [live, fen, ply, line, divergeAt, varClass, review, classDepth, fxOn]);
 
   // Leave the hint and the line preview when the position changes.
   useEffect(() => {
@@ -259,7 +265,7 @@ export default function App() {
   );
 
   const playFx = useCallback(
-    (moves: MoveRec[], p: number, rev: GameReview | null, div: number) => {
+    (moves: MoveRec[], p: number, rev: GameReview | null, div: number, replay = false) => {
       const m = moves[p - 1];
       if (!m) return;
       const st = gameStatus(m.after);
@@ -278,18 +284,29 @@ export default function App() {
         sounds.mate();
         return;
       }
-      const cls = rev && p - 1 < div ? rev.moves[p - 1]?.classification : undefined;
-      if (cls === "brilliant") sounds.brilliant();
-      else if (cls === "great") sounds.great();
-      else if (cls === "blunder") sounds.blunder();
+      const cls = rev && p - 1 < div ? rev.moves[p - 1]?.classification : p - 1 >= div ? varClassRef.current[`${m.before}|${m.uci}`]?.classification : undefined;
+      // Brilliant and great moves animate once per move (or on Replay); everything else shows only its banner.
+      const id = `${m.before}|${m.uci}`;
+      const special = (cls === "brilliant" || cls === "great") && (replay || !fxPlayed.current.has(id));
+      if (special) {
+        fxPlayed.current.add(id);
+        if (cls === "brilliant") sounds.brilliant();
+        else sounds.great();
+        setFx(fxOnRef.current ? { key, kind: cls, square: m.to } : null);
+        return;
+      }
+      if (cls === "blunder") sounds.blunder();
       else if (st.check) sounds.check();
       else if (m.captured) sounds.capture();
       else sounds.move();
-      if (cls && ["brilliant", "great", "best", "blunder", "mistake", "miss"].includes(cls)) setFx({ key, kind: cls, square: m.to });
-      else setFx(null);
+      setFx(null);
     },
     [],
   );
+  const fxOnRef = useRef(fxOn);
+  fxOnRef.current = fxOn;
+  const varClassRef = useRef(varClass);
+  varClassRef.current = varClass;
 
   const goTo = useCallback(
     (p: number) => {
@@ -310,7 +327,7 @@ export default function App() {
     }
     // Give a celebration time to finish before the next move (not under reduced motion).
     const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const fxLen = !reduced && fx && isMoveFx(fx.kind) ? FX_DURATION[fx.kind] + 180 + 350 : 0;
+    const fxLen = !reduced && fx && isMoveFx(fx.kind) ? FX_DURATION[fx.kind] + 300 : 0;
     const t = setTimeout(() => goTo(ply + 1), Math.max(1300, fxLen));
     return () => clearTimeout(t);
   }, [autoplay, ply, line.length, goTo, tab, stage, fx]);
@@ -589,6 +606,7 @@ export default function App() {
     </div>
   );
 
+  const canReplay = !!curReview && (curReview.classification === "brilliant" || curReview.classification === "great") && !status.mate;
   // Read out the move and its classification for screen readers as soon as it is known.
   const announce = current ? `${moveLabel(current)}${curReview ? `, ${CLASS_INFO[curReview.classification].label.toLowerCase()} move` : ""}` : "";
 
@@ -660,6 +678,12 @@ export default function App() {
             setTheme={setTheme}
             pieceSet={pieceSet}
             setPieceSet={setPieceSet}
+            animations={fxOn}
+            setAnimations={(v) => {
+              setFxOn(v);
+              save("rookwise.fx", v);
+              if (!v) setFx((f) => (f && f.kind !== "mate" ? null : f));
+            }}
             muted={muted}
             setMuted={(m) => {
               setMuted(m);
@@ -929,20 +953,28 @@ export default function App() {
                 {engineDetails}
                 </div>
                 <div className="gr-nav" role="group" aria-label="Move navigation">
-                  <button onClick={() => goTo(0)} disabled={ply === 0} title="Start (Home)" aria-label="First move">
+                  <button onClick={() => goTo(0)} disabled={ply === 0} title="First position (Home)" aria-label="First position">
                     <Icon name="first" />
                   </button>
-                  <button onClick={() => goTo(ply - 1)} disabled={ply === 0} title="Back (←)" aria-label="Previous move">
+                  <button onClick={() => goTo(ply - 1)} disabled={ply === 0} title="Previous move (←)" aria-label="Previous move">
                     <Icon name="prev" />
+                  </button>
+                  <button onClick={() => goTo(ply + 1)} disabled={ply >= line.length} title="Next move (→)" aria-label="Next move">
+                    <Icon name="next" />
+                  </button>
+                  <button onClick={() => goTo(line.length)} disabled={ply >= line.length} title="Latest position (End)" aria-label="Latest position">
+                    <Icon name="last" />
+                  </button>
+                  <button
+                    onClick={() => playFx(line, ply, review, divergeAt, true)}
+                    disabled={!canReplay}
+                    title="Replay the animation"
+                    aria-label="Replay animation"
+                  >
+                    <Icon name="replay" />
                   </button>
                   <button className={autoplay ? "on" : ""} onClick={() => setAutoplay(!autoplay)} title={autoplay ? "Pause" : "Play through the game"} aria-label={autoplay ? "Pause autoplay" : "Play through the game"} aria-pressed={autoplay}>
                     <Icon name={autoplay ? "pause" : "play"} />
-                  </button>
-                  <button onClick={() => goTo(ply + 1)} disabled={ply >= line.length} title="Forward (→)" aria-label="Next move">
-                    <Icon name="next" />
-                  </button>
-                  <button onClick={() => goTo(line.length)} disabled={ply >= line.length} title="End (End)" aria-label="Last move">
-                    <Icon name="last" />
                   </button>
                 </div>
               </div>

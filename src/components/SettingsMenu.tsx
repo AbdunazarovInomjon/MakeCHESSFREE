@@ -6,12 +6,14 @@ interface Props {
   setTheme: (t: string) => void;
   pieceSet: string;
   setPieceSet: (p: string) => void;
+  animations: boolean;
+  setAnimations: (v: boolean) => void;
   muted: boolean;
   setMuted: (m: boolean) => void;
 }
 
 /** Board, piece and sound settings behind one gear button. */
-export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, muted, setMuted }: Props) {
+export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, animations, setAnimations, muted, setMuted }: Props) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
@@ -40,7 +42,7 @@ export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, m
 
   return (
     <div className="settings">
-      <button ref={btn} className="icon-btn" aria-label="Board settings" aria-expanded={open} aria-controls={id} title="Board, pieces and sound" onClick={() => setOpen(!open)}>
+      <button ref={btn} className="icon-btn" aria-label="Board settings" aria-expanded={open} aria-controls={id} title="Board, pieces, animations and sound" onClick={() => setOpen(!open)}>
         <Icon name="gear" size={20} />
       </button>
       {open && (
@@ -62,6 +64,9 @@ export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, m
               <option value="cburnett">Classic</option>
             </select>
           </label>
+          <button className="sound-toggle" aria-pressed={animations} onClick={() => setAnimations(!animations)}>
+            <Icon name="sparkle" /> Move animations {animations ? "on" : "off"}
+          </button>
           <button className="sound-toggle" aria-pressed={!muted} onClick={() => setMuted(!muted)}>
             <Icon name={muted ? "mute" : "sound"} /> Sound {muted ? "off" : "on"}
           </button>

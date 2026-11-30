@@ -1,29 +1,23 @@
-// Board celebrations and warnings for classified moves, built on anime.js.
+// Move classification animations for Brilliant and Great moves, built on anime.js.
 //
 // One call plays one effect and returns a stop function. The stop function cancels every
-// tween, restores the inline styles anime.js wrote on the piece and the board, and removes
-// the nodes it added, so a new move, a drag or an unmount can interrupt it at any frame.
+// tween, restores the inline styles anime.js wrote (moved piece, other pieces, board,
+// banner) and removes the nodes it added, so a new move, a drag, a flip or an unmount can
+// interrupt it at any frame. Effects live in their own layers and never touch the position.
 //
-// Rules from the design roundtable:
-//  - only transform and opacity are animated (plus two SVG ring attributes and the crack
-//    stroke offset), blur and glow are fixed on their own nodes, never animated filters
-//  - the board's text layer (banner, move card, live region) is not touched here, so it
-//    still appears instantly
-//  - reduced motion swaps every flourish for a short glow fade, read live on each play
+// Each effect lasts at most one second from the moment the move is shown. Only transform
+// and opacity are animated (plus the stroke offset of the energy spirals). Reduced motion
+// swaps the effect for a short glow.
 import { createDrawable, createScope, createTimeline, stagger, utils, type Scope, type Timeline } from "animejs";
 
-export type MoveFxKind = "brilliant" | "great" | "best" | "blunder" | "mistake" | "miss";
-const KINDS = new Set<string>(["brilliant", "great", "best", "blunder", "mistake", "miss"]);
+export type MoveFxKind = "brilliant" | "great";
+const KINDS = new Set<string>(["brilliant", "great"]);
 export const isMoveFx = (k: string | null | undefined): k is MoveFxKind => !!k && KINDS.has(k);
 
-/** How long each effect runs (ms, after the slide), so autoplay can wait for it. */
+/** How long each effect runs (ms), so autoplay can wait for it. */
 export const FX_DURATION: Record<MoveFxKind, number> = {
-  brilliant: 1460,
+  brilliant: 1000,
   great: 1000,
-  best: 650,
-  blunder: 1300,
-  mistake: 600,
-  miss: 600,
 };
 
 export interface MoveFxOptions {
@@ -35,12 +29,10 @@ export interface MoveFxOptions {
   /** Empty layers rendered by the board: above the pieces and under them. */
   stage: HTMLElement;
   under: HTMLElement;
-  /** Square position on screen, 0-7 from the top left. */
+  /** Square position on screen, 0-7 from the top left (already flipped for orientation). */
   col: number;
   row: number;
-  /** Delay before the effect starts, for the piece's slide to finish. */
-  wait: number;
-  /** Allow the brilliant landing to knock the board (off while a piece is selected or held). */
+  /** Allow the brilliant impact to shake the board (off while a piece is selected or held). */
   knock?: boolean;
 }
 
@@ -61,8 +53,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
 }
 
 /** An SVG canvas centred on the square, `span` squares wide, in square units (origin = centre). */
-function ringCanvas(parent: Element, span: number) {
-  const s = svgEl("svg", { viewBox: `${-span / 2} ${-span / 2} ${span} ${span}`, class: "fx-canvas" }, parent);
+function canvas(parent: Element, span: number, cls = "fx-canvas") {
+  const s = svgEl("svg", { viewBox: `${-span / 2} ${-span / 2} ${span} ${span}`, class: cls }, parent);
   s.style.cssText = `left:${50 - (span * 100) / 2}%;top:${50 - (span * 100) / 2}%;width:${span * 100}%;height:${span * 100}%`;
   return s;
 }
@@ -71,8 +63,23 @@ function prefersReducedMotion() {
   return typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** A glow in the shape of the piece, sitting behind it inside the piece wrapper. */
+function aura(piece: HTMLElement, img: HTMLElement, cls: string) {
+  const a = document.createElement("div");
+  a.className = `fx-aura ${cls}`;
+  const src = (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src;
+  if (src) a.style.setProperty("--piece", `url("${src}")`);
+  piece.insertBefore(a, img);
+  return a;
+}
+
+/** The classification banner on the board, hidden until the effect unfurls it. */
+function banner(board: HTMLElement) {
+  return board.querySelector<HTMLElement>(".move-badge > *");
+}
+
 export function playMoveFx(o: MoveFxOptions): () => void {
-  const { kind, board, piece, img, stage, under, col, row, wait } = o;
+  const { kind, board, piece, img, stage, under, col, row } = o;
   const S = board.clientWidth / 8 || 60;
   const reduced = prefersReducedMotion();
 
@@ -86,25 +93,22 @@ export function playMoveFx(o: MoveFxOptions): () => void {
   stage.dataset.fx = kind;
   stage.dataset.fxState = "playing";
 
-  let tl: Timeline | null = null;
   const extra: Element[] = [];
+  const flag = banner(board);
   const scope: Scope = createScope({ root: board }).add(() => {
     // Lift the moved piece above the effect layer while it plays. Reverted with the scope.
     utils.set(piece, { zIndex: 14 });
-    utils.set(img, { transformOrigin: "50% 92%" });
-    tl = createTimeline({ delay: wait, autoplay: true });
-    if (reduced) buildReduced(tl, kind, top, low);
-    else if (kind === "brilliant") buildBrilliant(tl, { board, img, top, low, S, row, col, knock: o.knock !== false });
-    else if (kind === "great") buildGreat(tl, { img, top, low, S, row, col });
-    else if (kind === "blunder") buildBlunder(tl, { img, piece, top, low, S, row, col, extra });
-    else if (kind === "best") buildBest(tl, top);
-    else buildFlash(tl, low, kind);
+    const tl = createTimeline({ autoplay: true });
+    const ctx: Ctx = { board, piece, img, top, low, S, row, col, knock: o.knock !== false, extra, flag };
+    if (reduced) buildReduced(tl, kind, low);
+    else if (kind === "brilliant") buildBrilliant(tl, ctx);
+    else buildGreat(tl, ctx);
     tl.then(() => {
       stage.dataset.fxState = "done";
     });
     if (import.meta.env.DEV) {
       (window as unknown as { __fx?: Timeline }).__fx = tl;
-      console.assert(tl.duration - wait <= FX_DURATION[kind] + 20, `moveFx ${kind} runs ${tl.duration - wait}ms`);
+      console.assert(tl.duration <= FX_DURATION[kind] + 5, `moveFx ${kind} runs ${tl.duration}ms`);
     }
   });
 
@@ -113,6 +117,12 @@ export function playMoveFx(o: MoveFxOptions): () => void {
     if (stopped) return;
     stopped = true;
     scope.revert();
+    // The banner had no inline style of its own; make sure it is left fully visible.
+    if (flag && flag.isConnected) {
+      flag.style.removeProperty("opacity");
+      flag.style.removeProperty("transform");
+      flag.style.removeProperty("transform-origin");
+    }
     top.remove();
     low.remove();
     extra.forEach((n) => n.remove());
@@ -124,17 +134,19 @@ export function playMoveFx(o: MoveFxOptions): () => void {
 }
 
 interface Ctx {
-  board?: HTMLElement;
+  board: HTMLElement;
+  piece: HTMLElement;
   img: HTMLElement;
   top: HTMLElement;
   low: HTMLElement;
   S: number;
   row: number;
   col: number;
-  knock?: boolean;
+  knock: boolean;
+  extra: Element[];
+  flag: HTMLElement | null;
 }
 
-/** Keeps a scaled piece on the board at the a- and h-files: shift it in by half the growth. */
 function edgeX(col: number, scale: number) {
   const d = ((scale - 1) / 2) * 100;
   return col === 0 ? `${d}%` : col === 7 ? `${-d}%` : "0%";
@@ -146,204 +158,194 @@ function pinTop(scale: number) {
   return `${0.92 * (scale - 1) * 100}%`;
 }
 
-function ring(canvas: SVGElement, cls: string, width: number) {
-  const c = svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": width, class: `fx-ring-c ${cls}` }, canvas);
-  utils.set(c, { scale: 0.4, opacity: 0 });
-  return c;
+
+/** Unfurl the banner from its top edge. */
+function unfurl(tl: Timeline, flag: HTMLElement | null, at: number) {
+  if (!flag) return;
+  utils.set(flag, { opacity: 0, scaleY: 0.05, rotate: -8, transformOrigin: "50% 0%" });
+  tl.add(flag, { opacity: [{ to: 1, duration: 60 }], scaleY: { to: 1, duration: 170, ease: "outCubic" }, rotate: { to: 0, duration: 200, ease: "outSine" } }, at);
 }
 
-/** Royal Awakening: the piece jumps, lands hard, a turquoise shockwave with glowing
- *  particles rolls out, and a wisp of smoke rises just before it ends. */
-function buildBrilliant(tl: Timeline, { board, img, top, low, S, row, col, knock }: Ctx) {
-  const topRow = row === 0;
-  const bottomRow = row === 7;
-  const peak = topRow ? 1.14 : 1.08;
-  const air = topRow ? pinTop(peak) : "-56%";
-  const shadow = el("div", "fx-shadow", low);
-  const floor = el("div", "fx-floor fx-teal", low);
-  const rim = el("div", "fx-rim fx-teal", top);
-  const canvas = ringCanvas(top, 5);
-  const rings = [ring(canvas, "teal", 3), ring(canvas, "teal", 1.5)];
-  const motes = Array.from({ length: 12 }, (_, i) => el("span", `fx-mote ${i % 4 === 3 ? "gold" : "teal"}`, top));
-  const smoke = Array.from({ length: 4 }, () => el("span", "fx-smoke", top));
-  utils.set([floor, rim, ...motes, ...smoke], { opacity: 0 });
-  utils.set(shadow, { opacity: 0.5 });
-  utils.set(img, { willChange: "transform" });
+/** Magic circle: an outer rune ring and an inner geometric ring turning opposite ways. */
+function magicCircle(parent: HTMLElement, tone: string) {
+  const c = canvas(parent, 1.9, "fx-canvas fx-circle " + tone);
+  const outer = svgEl("g", { class: "fx-spin" }, c);
+  svgEl("circle", { cx: 0, cy: 0, r: 0.8, class: "mc-line" }, outer);
+  svgEl("circle", { cx: 0, cy: 0, r: 0.72, class: "mc-runes" }, outer);
+  // Rune marks around the outer band.
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const x = Math.cos(a) * 0.76;
+    const y = Math.sin(a) * 0.76;
+    const r = (a * 180) / Math.PI + 90;
+    const g = svgEl("g", { transform: `translate(${x.toFixed(3)} ${y.toFixed(3)}) rotate(${r.toFixed(1)})` }, outer);
+    svgEl("path", { d: i % 3 === 0 ? "M-0.03 -0.03 L0 0.03 L0.03 -0.03" : i % 3 === 1 ? "M-0.03 0 H0.03 M0 -0.03 V0.03" : "M-0.025 -0.03 V0.03 M0.025 -0.03 V0.03", class: "mc-glyph" }, g);
+  }
+  const inner = svgEl("g", { class: "fx-spin" }, c);
+  svgEl("circle", { cx: 0, cy: 0, r: 0.56, class: "mc-line thin" }, inner);
+  const hex = (k: number) =>
+    Array.from({ length: 3 }, (_, i) => {
+      const a = ((i * 120 + k) * Math.PI) / 180;
+      return `${(Math.cos(a) * 0.56).toFixed(3)} ${(Math.sin(a) * 0.56).toFixed(3)}`;
+    }).join(" L");
+  svgEl("path", { d: `M${hex(-90)} Z M${hex(90)} Z`, class: "mc-line thin" }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: 0.3, class: "mc-line thin" }, inner);
+  return { c, outer, inner };
+}
 
-  const rise = { duration: 300, ease: "outCubic" };
-  const slam = { duration: 110, ease: "inQuart" };
-  tl.label("start", 0)
-    // Crouch, rise with a slight tilt, hang, then slam down.
+/** Royal Awakening: a magic circle forms, the piece rises and lands hard, the board shakes,
+ *  and a shockwave rolls across the board making every piece hop in turn. One second. */
+function buildBrilliant(tl: Timeline, { board, piece, img, top, low, S, row, col, knock, extra, flag }: Ctx) {
+  const topRow = row === 0;
+  const peak = topRow ? 1.1 : 1.05;
+  const air = topRow ? pinTop(peak) : "-34%";
+  const glow = aura(piece, img, "teal");
+  extra.push(glow);
+  const body = [img, glow];
+  const shadow = el("div", "fx-shadow", low);
+  const circle = magicCircle(low, "teal");
+  const flash = el("div", "fx-floor fx-flash-teal", low);
+  const rise = Array.from({ length: 8 }, () => el("span", "fx-mote teal", top));
+  // The shockwave canvas covers the whole board from any square.
+  const wave = canvas(top, 21);
+  const rings = [svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": 3, class: "fx-ring-c teal" }, wave), svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": 1.5, class: "fx-ring-c white" }, wave)];
+  const trails = Array.from({ length: 16 }, (_, i) => el("span", `fx-mote ${i % 4 === 3 ? "white" : "teal"}`, top));
+  utils.set([flash, glow, ...rise, ...trails, ...rings, circle.c], { opacity: 0 });
+  utils.set(rings, { scale: 0.4 });
+  utils.set(circle.c, { scale: 0.4 });
+  utils.set(shadow, { opacity: 0.5 });
+  utils.set(body, { willChange: "transform", transformOrigin: "50% 92%" });
+  unfurl(tl, flag, 780);
+
+  const IMPACT = 370;
+  const MS_PER_SQ = 42;
+  tl
+    // Phase 1, magical formation (0-130): the circle draws in and particles rise from it.
+    .add(circle.c, { scale: { to: 1, duration: 150, ease: "outCubic" }, opacity: [{ to: 1, duration: 130 }, { to: 1, duration: 650 }, { to: 0, duration: 200, ease: "inQuad" }] }, 0)
+    .add(circle.outer, { rotate: 110, duration: 980, ease: "linear" }, 0)
+    .add(circle.inner, { rotate: -150, duration: 980, ease: "linear" }, 0)
     .add(
-      img,
+      rise,
       {
-        scaleY: [{ to: 0.97, duration: 90, ease: "outQuart" }, { to: peak, ...rise }, { to: peak, duration: 40 }, { to: 1, ...slam }],
-        scaleX: [{ to: 1.02, duration: 90, ease: "outQuart" }, { to: peak, ...rise }, { to: peak, duration: 40 }, { to: 1, ...slam }],
-        translateY: [{ to: "0%", duration: 90 }, { to: air, ...rise }, { to: air, duration: 40 }, { to: "0%", ...slam }],
-        translateX: [{ to: "0%", duration: 90 }, { to: edgeX(col, peak), ...rise }, { to: edgeX(col, peak), duration: 40 }, { to: "0%", ...slam }],
-        rotate: topRow ? 0 : [{ to: 0, duration: 90 }, { to: -4, duration: 150, ease: "outSine" }, { to: 0, duration: 190, ease: "inOutSine" }, { to: 0, duration: 110 }],
+        x: (_: unknown, i = 0) => Math.cos((i / 8) * Math.PI * 2) * S * 0.38,
+        y: [{ from: S * 0.1, to: -S * 0.75, duration: 420, ease: "outSine" }],
+        scale: [{ from: 0.5, to: 1, duration: 100 }, { to: 0, duration: 320, ease: "inQuad" }],
+        opacity: [{ to: 1, duration: 80 }, { to: 0, duration: 340, ease: "inQuad" }],
+        duration: 420,
       },
-      "start",
+      stagger(18, { start: 0 }),
     )
-    // The contact shadow shrinks while the piece is in the air and snaps back on impact.
-    .add(shadow, { scale: [{ to: 1, duration: 90 }, { to: 0.55, ...rise }, { to: 0.55, duration: 40 }, { to: 1, ...slam }], opacity: [{ to: 0.5, duration: 90 }, { to: 0.25, duration: 340 }, { to: 0.6, duration: 110 }, { to: 0, duration: 420 }] }, "start")
-    .add(rim, { opacity: [{ to: 0.85, duration: 300, ease: "outQuad" }, { to: 0.85, duration: 650 }, { to: 0, duration: 400, ease: "inQuad" }], scale: [0.85, 1.05], duration: 1350 }, 90)
-    .label("land", 540)
-    // Impact: a small, quick compression and recoil (the pieces are metal, not rubber).
-    .add(img, { scaleY: [{ to: 0.97, duration: 90, ease: "outQuart" }, { to: 1, duration: 90, ease: "outQuart" }], scaleX: [{ to: 1.02, duration: 90, ease: "outQuart" }, { to: 1, duration: 90, ease: "outQuart" }] }, "land")
-    .add(floor, { scale: [0.4, 1.6], opacity: [0.95, 0], duration: 420, ease: "outExpo" }, "land")
-    .add(rings, { scale: { from: 0.45, to: (_: unknown, i = 0) => (i ? 2.1 : 1.6) }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 619, ease: "inQuad" }], duration: 620, ease: "outExpo" }, stagger(110, { start: "land" }))
+    // Phase 2, ascension (130-300): the piece rises in a turquoise aura; its shadow stays below.
+    .add(body, { translateY: { to: air, duration: 170, ease: "outCubic" }, scale: { to: peak, duration: 170, ease: "outCubic" }, translateX: { to: edgeX(col, peak), duration: 170, ease: "outCubic" } }, 130)
+    .add(glow, { opacity: [{ to: 0.95, duration: 140 }, { to: 0.95, duration: 120 }, { to: 0, duration: 250, ease: "inQuad" }] }, 130)
+    .add(shadow, { scale: { to: 0.6, duration: 170, ease: "outCubic" }, opacity: { to: 0.28, duration: 170 } }, 130)
+    // Phase 3, impact (300-370): it slams into the circle.
+    .add(body, { translateY: { to: "0%", duration: 70, ease: "inQuart" }, scale: { to: 1, duration: 70, ease: "inQuart" }, translateX: { to: "0%", duration: 70, ease: "inQuart" } }, 300)
+    .add(shadow, { scale: { to: 1, duration: 70, ease: "inQuart" }, opacity: [{ to: 0.6, duration: 70 }, { to: 0, duration: 300 }] }, 300)
+    .add(body, { scaleY: [{ to: 0.96, duration: 60, ease: "outQuad" }, { to: 1, duration: 90, ease: "outQuart" }], scaleX: [{ to: 1.03, duration: 60, ease: "outQuad" }, { to: 1, duration: 90, ease: "outQuart" }] }, IMPACT)
+    .add(flash, { scale: [0.4, 1.8], opacity: [1, 0], duration: 320, ease: "outExpo" }, IMPACT)
+    // Phase 4, shockwave (370-990): the wave crosses the board at a steady speed.
+    .add(rings, { scale: { from: 0.4, to: 10.5, ease: "linear" }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 440, ease: "inQuad" }], duration: 441 }, stagger(30, { start: IMPACT }))
     .add(
-      motes,
+      trails,
       {
-        x: (_: unknown, i = 0) => Math.cos((i / 12) * Math.PI * 2 + 0.3) * S * utils.random(1.0, 1.8, 2),
-        y: (_: unknown, i = 0) => Math.sin((i / 12) * Math.PI * 2 + 0.3) * S * utils.random(1.0, 1.8, 2) - S * 0.25,
-        scale: [{ from: 0.4, to: 1.2, duration: 120, ease: "outQuad" }, { to: 0, duration: 580, ease: "inQuad" }],
-        opacity: [{ from: 0, to: 1, duration: 60 }, { to: 1, duration: 360 }, { to: 0, duration: 280 }],
-        duration: 700,
-        ease: "outCirc",
+        x: (_: unknown, i = 0) => Math.cos((i / 16) * Math.PI * 2 + 0.2) * S * utils.random(2.6, 4.2, 2),
+        y: (_: unknown, i = 0) => Math.sin((i / 16) * Math.PI * 2 + 0.2) * S * utils.random(2.6, 4.2, 2),
+        scale: [{ from: 0.6, to: 1.2, duration: 80 }, { to: 0, duration: 340, ease: "inQuad" }],
+        opacity: [{ to: 1, duration: 40 }, { to: 1, duration: 200 }, { to: 0, duration: 180 }],
+        duration: 420,
+        ease: "outQuad",
       },
-      stagger(8, { start: "land+=10", from: "random" }),
-    )
-    // A wisp of pale smoke rises behind the piece just before the effect ends.
-    .add(
-      smoke,
-      {
-        x: (_: unknown, i = 0) => (i - 1.5) * S * 0.3,
-        y: [S * 0.15, -S * 0.6],
-        scale: [0.6, 1.5],
-        opacity: [{ to: 0.6, duration: 220, ease: "outQuad" }, { to: 0, duration: 380, ease: "inQuad" }],
-        duration: 600,
-        ease: "outSine",
-      },
-      stagger(50, { start: "land+=240", from: "center" }),
+      stagger(6, { start: IMPACT + 20, from: "random" }),
     );
-  if (!bottomRow) tl.add(img, { translateY: [{ to: "1.5%", duration: 70, ease: "outQuad" }, { to: "0%", duration: 110, ease: "inOutSine" }] }, "land");
-  // A 2px knock through the board, no rebound. Skipped while a piece is held.
-  if (knock && board) tl.add(board, { translateY: [{ to: 2, duration: 70, ease: "outQuad" }, { to: 0, duration: 90, ease: "inOutSine" }] }, "land");
+  if (knock) {
+    tl.add(board, { translateX: [0, 3, -3, 2, -1, 0], translateY: [0, 2, -2, 1, 0], duration: 160, ease: "linear" }, IMPACT);
+  }
+  // Every other piece hops when the wave reaches it, lower the further away it is.
+  const others = [...board.querySelectorAll<HTMLElement>(".piece img")].filter((x) => x !== img);
+  for (const o of others) {
+    const p = o.parentElement as HTMLElement;
+    const c = Math.round(p.offsetLeft / S);
+    const r = Math.round(p.offsetTop / S);
+    const d = Math.hypot(c - col, r - row);
+    if (!d) continue;
+    const h = Math.max(4, 20 * (1 - (d - 1) / 9.5));
+    utils.set(o, { willChange: "transform" });
+    tl.add(o, { translateY: [{ to: `-${h.toFixed(1)}%`, duration: 85, ease: "outQuad" }, { to: "0%", duration: 115, ease: "inQuad" }] }, IMPACT + d * MS_PER_SQ);
+  }
 }
 
-/** Rising Power: the piece levitates briefly and releases a blue energy pulse. */
-function buildGreat(tl: Timeline, { img, top, low, S, row, col }: Ctx) {
+/** Rising Power: a blue ring forms, sparks orbit, the piece levitates in a blue aura with
+ *  energy spiralling up, then lands with a controlled pulse. One second. */
+function buildGreat(tl: Timeline, { piece, img, top, low, S, row, col, extra, flag }: Ctx) {
   const topRow = row === 0;
-  const lift = topRow ? 1.08 : 1;
-  const hover = topRow ? 1.06 : 1;
+  const lift = topRow ? 1.06 : 1;
   const up = topRow ? pinTop(lift) : "-18%";
-  const bob = topRow ? pinTop(hover) : "-14%";
+  const glow = aura(piece, img, "blue");
+  extra.push(glow);
+  const body = [img, glow];
   const shadow = el("div", "fx-shadow", low);
+  const ringCv = canvas(low, 3.6);
+  const ring = svgEl("circle", { cx: 0, cy: 0, r: 0.42, "stroke-width": 2, class: "fx-ring-c blue" }, ringCv);
+  const pulse = svgEl("circle", { cx: 0, cy: 0, r: 0.42, "stroke-width": 2.5, class: "fx-ring-c blue" }, ringCv);
   const disc = el("div", "fx-floor fx-blue", low);
-  const rim = el("div", "fx-rim fx-blue", top);
-  const canvas = ringCanvas(top, 4);
-  const rings = [ring(canvas, "blue", 2.5), ring(canvas, "blue", 1.25)];
-  const motes = Array.from({ length: 6 }, () => el("span", "fx-mote blue", top));
-  utils.set([disc, rim, ...motes], { opacity: 0 });
-  utils.set(shadow, { opacity: 0.5 });
-  utils.set(img, { willChange: "transform" });
-
-  const steps = (a: string | number, b: string | number, rest: string | number) => [
-    { to: a, duration: 320, ease: "outCubic" },
-    { to: b, duration: 160, ease: "inOutSine" },
-    { to: a, duration: 160, ease: "inOutSine" },
-    { to: rest, duration: 280, ease: "inOutCubic" },
+  // Sparks orbiting the piece: they sit on a ring that turns.
+  const orbit = el("div", "fx-orbit", top);
+  const sparks = Array.from({ length: 6 }, (_, i) => {
+    const m = el("span", "fx-mote blue", orbit);
+    const a = (i / 6) * Math.PI * 2;
+    m.style.left = `${46 + Math.cos(a) * 44}%`;
+    m.style.top = `${46 + Math.sin(a) * 44}%`;
+    return m;
+  });
+  const spiralCv = canvas(top, 1.6);
+  const spirals = [
+    svgEl("path", { d: "M-0.34 0.38 C-0.5 0.15 0.48 0.08 0.32 -0.12 C0.18 -0.32 -0.36 -0.42 -0.18 -0.72", class: "fx-spiral" }, spiralCv),
+    svgEl("path", { d: "M0.34 0.38 C0.5 0.15 -0.48 0.08 -0.32 -0.12 C-0.18 -0.32 0.36 -0.42 0.18 -0.72", class: "fx-spiral" }, spiralCv),
   ];
-  tl.add(img, { translateY: steps(up, bob, "0%"), ...(topRow ? { scale: steps(lift, hover, 1), translateX: steps(edgeX(col, lift), edgeX(col, hover), "0%") } : {}) }, 0)
-    .add(shadow, { scale: [{ to: 0.7, duration: 320, ease: "outCubic" }, { to: 0.7, duration: 320 }, { to: 1, duration: 280 }], opacity: [{ to: 0.3, duration: 640 }, { to: 0, duration: 280 }] }, 0)
-    .add(rim, { opacity: [{ to: 0.8, duration: 280 }, { to: 0.8, duration: 360 }, { to: 0, duration: 280 }], scale: [0.85, 1.05], duration: 920 }, 0)
-    .label("pulse", 340)
-    .add(disc, { scale: [0.5, 2.0], opacity: [0.8, 0], duration: 420, ease: "outCubic" }, "pulse")
-    .add(rings, { scale: [0.42, 1.35], opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 519, ease: "inQuad" }], duration: 520, ease: "outExpo" }, stagger(130, { start: "pulse" }))
+  const scatter = Array.from({ length: 8 }, () => el("span", "fx-mote blue", top));
+  utils.set([ring, pulse, disc, glow, orbit, ...scatter], { opacity: 0 });
+  utils.set([ring, pulse], { scale: 0.7 });
+  utils.set(shadow, { opacity: 0.5 });
+  utils.set(body, { willChange: "transform", transformOrigin: "50% 92%" });
+  const drawn = createDrawable(spirals);
+  unfurl(tl, flag, 650);
+
+  tl
+    // Phase 1, energy formation (0-200): a thin ring and orbiting sparks.
+    .add(ring, { scale: { to: 1, duration: 200, ease: "outCubic" }, opacity: [{ to: 1, duration: 200 }, { to: 1, duration: 450 }, { to: 0, duration: 300, ease: "inQuad" }] }, 0)
+    .add(orbit, { rotate: 300, duration: 900, ease: "linear" }, 0)
+    .add(orbit, { opacity: [{ to: 1, duration: 160 }, { to: 1, duration: 340 }, { to: 0, duration: 200 }] }, 0)
+    .add(sparks, { scale: [{ from: 0.4, to: 1, duration: 200 }] }, 0)
+    // Phase 2, levitation (200-450): the piece rises in a soft blue aura, energy spirals up, the ring widens.
+    .add(body, { translateY: { to: up, duration: 250, ease: "outCubic" }, ...(topRow ? { scale: { to: lift, duration: 250, ease: "outCubic" }, translateX: { to: edgeX(col, lift), duration: 250, ease: "outCubic" } } : {}) }, 200)
+    .add(glow, { opacity: [{ to: 0.85, duration: 180 }, { to: 0.85, duration: 150 }, { to: 0, duration: 250, ease: "inQuad" }] }, 200)
+    .add(shadow, { scale: { to: 0.7, duration: 250, ease: "outCubic" }, opacity: { to: 0.3, duration: 250 } }, 200)
+    .add(ring, { scale: { to: 1.25, duration: 250, ease: "outSine" } }, 200)
+    .add(drawn, { draw: [{ to: "0 1", duration: 220, ease: "outQuad" }, { to: "1 1", duration: 180, ease: "inQuad" }] }, stagger(40, { start: 200 }))
+    // Phase 3, landing (450-650): a smooth descent, then a controlled pulse and sparks at the base.
+    .add(body, { translateY: { to: "0%", duration: 180, ease: "inOutCubic" }, ...(topRow ? { scale: { to: 1, duration: 180, ease: "inOutCubic" }, translateX: { to: "0%", duration: 180, ease: "inOutCubic" } } : {}) }, 450)
+    .add(shadow, { scale: { to: 1, duration: 180 }, opacity: [{ to: 0.55, duration: 180 }, { to: 0, duration: 250 }] }, 450)
+    .label("land", 630)
+    .add(pulse, { scale: { from: 0.8, to: 3.4 }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 329, ease: "inQuad" }], duration: 330, ease: "outExpo" }, "land")
+    .add(disc, { scale: [0.5, 1.4], opacity: [0.7, 0], duration: 300, ease: "outCubic" }, "land")
     .add(
-      motes,
+      scatter,
       {
-        x: (_: unknown, i = 0) => (i - 2.5) * S * 0.14,
-        y: [S * 0.1, -S * 0.75],
-        scale: [{ from: 0.5, to: 1, duration: 120 }, { to: 0, duration: 380, ease: "inQuad" }],
-        opacity: [{ from: 0, to: 1, duration: 80 }, { to: 0, duration: 420, ease: "inQuad" }],
-        duration: 500,
+        x: (_: unknown, i = 0) => Math.cos((i / 8) * Math.PI * 2) * S * utils.random(0.5, 0.8, 2),
+        y: (_: unknown, i = 0) => Math.sin((i / 8) * Math.PI * 2) * S * utils.random(0.25, 0.4, 2) + S * 0.32,
+        scale: [{ from: 0.5, to: 1, duration: 60 }, { to: 0, duration: 240, ease: "inQuad" }],
+        opacity: [{ to: 1, duration: 40 }, { to: 0, duration: 260, ease: "inQuad" }],
+        duration: 300,
         ease: "outCubic",
       },
-      stagger(35, { start: "pulse+=20", from: "center" }),
+      stagger(5, { start: "land" }),
     );
 }
 
-/** Fallen Pride: the piece trembles and sags as crimson cracks spread beneath it. */
-function buildBlunder(tl: Timeline, { img, piece, low, extra }: Ctx & { piece: HTMLElement; extra: Element[] }) {
-  const glow = el("div", "fx-floor fx-crimson", low);
-  const canvas = svgEl("svg", { viewBox: "0 0 100 100", class: "fx-cracks" }, low);
-  // Jagged fractures spreading across the floor from the piece's base, mostly sideways.
-  const D = [
-    "M50 70 L40 67 L33 71 L22 66 L12 69 L-2 64",
-    "M50 70 L60 66 L68 70 L78 64 L90 67 L102 62",
-    "M50 70 L44 78 L37 84 L33 94 L25 103",
-    "M50 70 L57 79 L64 83 L68 94 L77 102",
-    "M50 70 L42 60 L34 55 L28 44 L18 38",
-    "M50 70 L59 58 L67 54 L72 42 L84 35",
-    "M33 71 L28 80 L18 84",
-    "M68 70 L74 78 L86 82",
-    "M34 55 L37 44",
-    "M67 54 L63 44",
-  ];
-  const gap = D.map((d) => svgEl("path", { d, class: "crack-gap" }, canvas));
-  const seam = D.map((d) => svgEl("path", { d, class: "crack-seam" }, canvas));
-  // A masked tint over the piece only, so the art is darkened without animating a filter.
-  // It sits inside the piece and moves with the image.
-  const tint = el("div", "fx-tint", piece);
-  const src = (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src;
-  if (src) tint.style.setProperty("--piece", `url("${src}")`);
-  extra.push(tint);
-  utils.set([glow, tint], { opacity: 0 });
-  utils.set([img, tint], { willChange: "transform", transformOrigin: "50% 92%" });
-  const body = [img, tint];
-  const drawGap = createDrawable(gap);
-  const drawSeam = createDrawable(seam);
-
-  const k = (i: number) => (i % 2 ? 1 : -1) * (1 - i / 10);
-  const shake = Array.from({ length: 10 }, (_, i) => i);
-  tl.add(
-    body,
-    {
-      x: [...shake.map((i) => ({ to: `${3 * k(i)}%`, duration: 50 })), { to: "0%", duration: 40 }],
-      rotate: [...shake.map((i) => ({ to: 2.5 * k(i), duration: 50 })), { to: 0, duration: 40 }],
-      ease: "inOutSine",
-    },
-    60,
-  )
-    // The slump: it sinks a little and leans, then rights itself as the cracks fade.
-    .add(body, { translateY: [{ to: "3%", duration: 180, ease: "outQuad" }, { to: "3%", duration: 260 }, { to: "0%", duration: 260, ease: "inOutQuad" }], rotate: [{ to: -3, duration: 180, ease: "outQuad" }, { to: -3, duration: 260 }, { to: 0, duration: 260, ease: "inOutQuad" }] }, 600)
-    .add(tint, { opacity: [{ to: 0.35, duration: 400, ease: "outQuad" }, { to: 0.35, duration: 500 }, { to: 0, duration: 300 }] }, 60)
-    .add(glow, { scale: [0.7, 1.15], opacity: [{ to: 0.55, duration: 300 }, { to: 0.4, duration: 600 }, { to: 0, duration: 340 }], duration: 1240, ease: "outQuad" }, 60)
-    .add(drawGap, { draw: ["0 0", "0 1"], duration: 420, ease: "outQuart" }, stagger(35, { start: 120 }))
-    .add(drawSeam, { draw: ["0 0", "0 1"], duration: 420, ease: "outQuart" }, stagger(35, { start: 150 }))
-    .add(canvas, { opacity: [1, 0], duration: 400, ease: "inQuad" }, 900);
-}
-
-/** Best: one green-gold ring. */
-function buildBest(tl: Timeline, top: HTMLElement) {
-  const canvas = ringCanvas(top, 3);
-  const c = ring(canvas, "green", 2.5);
-  tl.add(c, { scale: [0.4, 1.05], opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 599, ease: "inQuad" }], duration: 600, ease: "outExpo" }, 0);
-}
-
-/** Mistake and miss: a short wash over the square. */
-function buildFlash(tl: Timeline, low: HTMLElement, kind: MoveFxKind) {
-  const wash = el("div", `fx-wash ${kind}`, low);
-  utils.set(wash, { opacity: 0 });
-  tl.add(wash, { opacity: [{ to: 0.55, duration: 120, ease: "outQuad" }, { to: 0, duration: 480, ease: "inQuad" }] }, 0);
-}
-
-/** Reduced motion: no movement, only a short glow (and static cracks for a blunder). */
-function buildReduced(tl: Timeline, kind: MoveFxKind, top: HTMLElement, low: HTMLElement) {
-  const tone = kind === "brilliant" ? "fx-teal" : kind === "great" ? "fx-blue" : kind === "blunder" ? "fx-crimson" : kind === "best" ? "fx-green" : "fx-orange";
-  const glow = el("div", `fx-floor ${tone}`, low);
+/** Reduced motion: no movement, only a short glow on the square. */
+function buildReduced(tl: Timeline, kind: MoveFxKind, low: HTMLElement) {
+  const glow = el("div", `fx-floor ${kind === "brilliant" ? "fx-teal" : "fx-blue"}`, low);
   utils.set(glow, { opacity: 0, scale: 1.1 });
   tl.add(glow, { opacity: [{ to: 0.75, duration: 180 }, { to: 0, duration: 420 }], ease: "linear" }, 0);
-  if (kind === "blunder") {
-    const canvas = svgEl("svg", { viewBox: "0 0 100 100", class: "fx-cracks" }, low);
-    for (const d of ["M50 70 L40 67 L33 71 L22 66 L12 69 L-2 64", "M50 70 L60 66 L68 70 L78 64 L90 67 L102 62", "M50 70 L44 78 L37 84 L33 94 L25 103", "M50 70 L57 79 L64 83 L68 94 L77 102"]) {
-      svgEl("path", { d, class: "crack-gap" }, canvas);
-      svgEl("path", { d, class: "crack-seam" }, canvas);
-    }
-    tl.add(canvas, { opacity: [{ from: 0, to: 1, duration: 150 }, { to: 1, duration: 450 }, { to: 0, duration: 300 }], ease: "linear" }, 0);
-  }
-  void top;
 }
