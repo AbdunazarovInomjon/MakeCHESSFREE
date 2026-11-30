@@ -1,6 +1,6 @@
-// Small API server: proxies AI-teacher requests to the Claude API so the
+// Small API server: proxies AI-teacher requests to Gemini or Claude so the
 // API key never reaches the browser. In production it also serves the built app.
-import Anthropic from "@anthropic-ai/sdk";
+import { AiError, aiModel, aiProvider, streamText } from "./ai";
 import express, { type Request, type Response } from "express";
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -21,8 +21,6 @@ if (existsSync(envPath)) {
   }
 }
 
-const MODEL = process.env.TEACHER_MODEL || "claude-opus-5-5";
-const EFFORT = (process.env.TEACHER_EFFORT || "medium") as "low" | "medium" | "high";
 const PORT = Number(process.env.PORT || 8787);
 
 const SYSTEM = `You are Coach Rook, a warm, sharp chess teacher inside the Rookwise game-review app.
@@ -37,6 +35,8 @@ How to teach:
 - Be encouraging but honest.`;
 
 type Msg = { role: "user" | "assistant"; content: string };
+
+const NO_KEY = "The AI coach needs GEMINI_API_KEY (or ANTHROPIC_API_KEY) set on the server.";
 
 const app = express();
 app.set("trust proxy", 1); // behind Render/other hosting proxies, so req.ip is the visitor
@@ -60,7 +60,8 @@ function allowTeacher(ip: string): boolean {
 }
 
 app.get("/api/health", (_req, res) => {
-  res.json({ ok: true, teacher: Boolean(process.env.ANTHROPIC_API_KEY), model: MODEL, storage: storeKind });
+  res.setHeader("Cache-Control", "no-store");
+  res.json({ ok: true, teacher: Boolean(aiProvider()), provider: aiProvider(), model: aiModel(), storage: storeKind });
 });
 
 // ---------------- accounts, saved chess usernames, reports ----------------
@@ -227,7 +228,7 @@ Write in Markdown with these sections: "## Overview", "## Tactics", "## Strategy
 app.post("/api/accounts/:id/report", authed(async (req, res, user) => {
   const acc = await store.account(user.id, String(req.params.id));
   if (!acc) return void res.status(404).json({ error: "Account not found." });
-  if (!process.env.ANTHROPIC_API_KEY) return void res.status(503).type("text/plain").send("The AI report needs ANTHROPIC_API_KEY on the server. The statistics above still work without it.");
+  if (!aiProvider()) return void res.status(503).type("text/plain").send(`${NO_KEY} The statistics above still work without it.`);
   if (!allowTeacher(req.ip ?? "unknown")) return void res.status(429).type("text/plain").send("You've asked the coach a lot this hour. Please try again a bit later.");
   const summaries = (await store.listAnalyses(user.id, acc.id)).map((a) => a.summary as GameSummaryRec);
   if (!summaries.length) return void res.status(400).type("text/plain").send("Analyse at least one game of this account first.");
@@ -246,25 +247,21 @@ app.post("/api/accounts/:id/report", authed(async (req, res, user) => {
   res.on("close", () => (aborted = true));
   let text = "";
   try {
-    const stream = new Anthropic().beta.messages.stream({
-      model: MODEL,
-      max_tokens: 6000,
-      system: REPORT_SYSTEM,
-      messages: [{ role: "user", content: `Here is my data as JSON (accuracy values are 0-100; per100 means per 100 of my moves; phases give my move accuracy in each phase).\n\n${JSON.stringify(data)}\n\nWrite my report.` }],
-      output_config: { effort: EFFORT },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-    });
-    stream.on("text", (t) => {
-      text += t;
-      if (!aborted) res.write(t);
-    });
-    await stream.finalMessage();
+    text = await streamText(
+      {
+        system: REPORT_SYSTEM,
+        maxTokens: 6000,
+        messages: [{ role: "user", content: `Here is my data as JSON (accuracy values are 0-100; per100 means per 100 of my moves; phases give my move accuracy in each phase).\n\n${JSON.stringify(data)}\n\nWrite my report.` }],
+      },
+      (t) => {
+        if (!aborted) res.write(t);
+      },
+    );
     if (text.trim()) await store.saveReport(acc.id, text, summaries.length);
     res.end();
   } catch (err) {
     console.error("report error:", err);
-    const msg = err instanceof Anthropic.AuthenticationError ? "The Anthropic API key was rejected." : "The coach couldn't write the report right now. Try again in a moment.";
+    const msg = err instanceof AiError ? err.message : "The coach couldn't write the report right now. Try again in a moment.";
     if (!res.headersSent) res.status(502).type("text/plain").send(msg);
     else {
       res.write(`\n\n${msg}`);
@@ -274,8 +271,8 @@ app.post("/api/accounts/:id/report", authed(async (req, res, user) => {
 }));
 
 app.post("/api/teacher", async (req, res) => {
-  if (!process.env.ANTHROPIC_API_KEY) {
-    res.status(503).type("text/plain").send("The AI teacher needs an ANTHROPIC_API_KEY. Add it to the .env file and restart the server.");
+  if (!aiProvider()) {
+    res.status(503).type("text/plain").send(NO_KEY);
     return;
   }
   if (!allowTeacher(req.ip ?? "unknown")) {
@@ -296,41 +293,19 @@ app.post("/api/teacher", async (req, res) => {
   res.setHeader("Cache-Control", "no-cache");
   res.setHeader("X-Accel-Buffering", "no");
 
-  const client = new Anthropic();
-  let aborted = false;
-  res.on("close", () => {
-    aborted = true;
-  });
+  const ctrl = new AbortController();
+  res.on("close", () => ctrl.abort());
 
   try {
-    const stream = client.beta.messages.stream({
-      model: MODEL,
-      max_tokens: 8000,
-      system: SYSTEM,
-      messages,
-      output_config: { effort: EFFORT },
-      // If a safety classifier declines, let the API retry on a suitable fallback model.
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
+    const text = await streamText({ system: SYSTEM, messages, maxTokens: 8000, signal: ctrl.signal }, (t) => {
+      if (!ctrl.signal.aborted) res.write(t);
     });
-    stream.on("text", (t) => {
-      if (!aborted) res.write(t);
-    });
-    const final = await stream.finalMessage();
-    if (final.stop_reason === "refusal" && !aborted) {
-      res.write("\n\n(The teacher couldn't answer that one. Try rephrasing your question.)");
-    }
+    if (!text.trim() && !ctrl.signal.aborted) res.write("(The coach had no answer. Try rephrasing your question.)");
     res.end();
   } catch (err) {
+    if (ctrl.signal.aborted) return;
     console.error("teacher error:", err);
-    const msg =
-      err instanceof Anthropic.AuthenticationError
-        ? "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env."
-        : err instanceof Anthropic.RateLimitError
-          ? "The AI teacher is rate-limited right now. Try again in a moment."
-          : err instanceof Anthropic.APIError
-            ? `The AI teacher hit an API error (${err.status ?? "network"}).`
-            : "The AI teacher hit an unexpected error.";
+    const msg = err instanceof AiError ? err.message : "The AI teacher hit an unexpected error.";
     if (!res.headersSent) res.status(502).type("text/plain").send(msg);
     else {
       res.write(`\n\n${msg}`);
@@ -346,5 +321,5 @@ if (process.env.NODE_ENV === "production") {
 }
 
 app.listen(PORT, () => {
-  console.log(`Rookwise API on http://localhost:${PORT} (teacher model ${MODEL}${process.env.ANTHROPIC_API_KEY ? "" : ", no API key set"})`);
+  console.log(`Rookwise API on http://localhost:${PORT} (coach: ${aiProvider() ? `${aiProvider()} ${aiModel()}` : "no AI key set"})`);
 });

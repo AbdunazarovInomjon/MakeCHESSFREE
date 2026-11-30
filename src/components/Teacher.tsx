@@ -123,7 +123,7 @@ export default function Teacher({
       </div>
       {available === false && (
         <p className="notice">
-          The AI teacher is offline. Add <code>ANTHROPIC_API_KEY</code> to <code>.env</code> and restart <code>npm run dev</code>.
+          The AI teacher is offline. Set <code>GEMINI_API_KEY</code> (or <code>ANTHROPIC_API_KEY</code>) on the server and restart it.
         </p>
       )}
       <div className="teacher-actions">

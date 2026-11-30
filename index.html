@@ -9,106 +9,126 @@
     <meta name="theme-color" content="#12110f" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="preload" as="image" href="/intro/poster.jpg" />
-    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=UnifrakturMaguntia&family=Cinzel:wght@500;700&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&family=Almendra:wght@700&family=Cinzel:wght@500;700&display=swap" rel="stylesheet" />
     <style>
-      /* Welcome intro: shown straight from the HTML so it appears before the app bundle loads. */
+      /* Welcome intro. It lives in the HTML so it shows before the app bundle has loaded.
+         Order: title card -> title fades away -> video -> hold on the battle -> enter the app. */
       #intro {
-        position: fixed; inset: 0; z-index: 9999; overflow: hidden;
-        background: #0b0a08 url(/intro/poster.jpg) center / cover no-repeat;
-        display: grid; place-items: center;
-        transition: opacity 1.1s ease, transform 1.4s cubic-bezier(.2,.7,.2,1), filter 1.1s ease;
+        position: fixed; inset: 0; z-index: 9999; overflow: hidden; background: #0b0a08;
+        transition: opacity 1.2s ease, transform 1.5s cubic-bezier(.2,.7,.2,1), filter 1.2s ease;
       }
-      #intro video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-      #intro::before {
-        /* walnut vignette so the lettering always reads */
-        content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+      #intro video {
+        position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+        opacity: 0; transition: opacity 1.1s ease;
+      }
+      #intro.playing video { opacity: 1; }
+      /* while the last shot holds, keep it alive with a slow push-in */
+      #intro.holding video { transform: scale(1.07); transition: opacity 1.1s ease, transform 9s cubic-bezier(.25,.1,.25,1); }
+      .intro-vignette {
+        position: absolute; inset: 0; pointer-events: none;
         background:
-          radial-gradient(ellipse at center, rgba(18,17,15,0) 35%, rgba(18,17,15,.55) 75%, rgba(11,10,8,.92) 100%),
-          linear-gradient(to bottom, rgba(11,10,8,.55), rgba(11,10,8,0) 30%, rgba(11,10,8,0) 65%, rgba(11,10,8,.7));
+          radial-gradient(ellipse at center, rgba(18,17,15,0) 45%, rgba(11,10,8,.6) 85%, rgba(11,10,8,.9) 100%),
+          linear-gradient(to bottom, rgba(11,10,8,.35), rgba(11,10,8,0) 25%, rgba(11,10,8,0) 70%, rgba(11,10,8,.65));
       }
-      #intro::after {
-        /* carved gilt frame */
-        content: ""; position: absolute; inset: 14px; z-index: 1; pointer-events: none;
-        border: 1px solid rgba(201,164,92,.55); border-radius: 6px;
-        box-shadow: inset 0 0 0 4px rgba(18,17,15,.5), inset 0 0 0 5px rgba(201,164,92,.25);
+      .intro-frame {
+        position: absolute; inset: 14px; pointer-events: none; border-radius: 6px;
+        border: 1px solid rgba(201,164,92,.55);
+        box-shadow: inset 0 0 0 4px rgba(18,17,15,.5), inset 0 0 0 5px rgba(201,164,92,.22);
+      }
+      /* title card: walnut glow behind gilt lettering */
+      .intro-card {
+        position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 0 16px;
+        background: radial-gradient(ellipse at 50% 45%, #2a2219 0%, #17140f 45%, #0b0a08 100%);
+        transition: opacity 1.1s ease;
       }
       .intro-title {
-        position: relative; z-index: 2; text-align: center; padding: 0 16px;
-        opacity: 0; transform: translateY(14px) scale(.97); filter: blur(6px);
-        animation: intro-rise 1.6s .35s cubic-bezier(.2,.7,.2,1) forwards;
+        opacity: 0; transform: translateY(16px) scale(.96); filter: blur(8px);
+        animation: intro-rise 1.4s .25s cubic-bezier(.2,.7,.2,1) forwards;
       }
-      .intro-title::before {
-        /* soft dark plaque behind the lettering, the video is bright in places */
-        content: ""; position: absolute; z-index: -1; inset: -18% -14%;
-        background: radial-gradient(closest-side, rgba(11,10,8,.78), rgba(11,10,8,.5) 55%, rgba(11,10,8,0));
-      }
+      #intro.title-out .intro-title { animation: intro-away 1.1s cubic-bezier(.4,0,.2,1) forwards; }
+      #intro.title-out .intro-card { opacity: 0; transition-delay: .35s; }
       .intro-welcome {
         font-family: "Cinzel", "Fraunces", Georgia, serif; font-weight: 700;
-        letter-spacing: .42em; text-transform: uppercase; font-size: clamp(13px, 2.2vw, 22px);
-        color: #e9d7a6; text-shadow: 0 2px 10px rgba(0,0,0,.9);
-        margin-bottom: .2em; padding-left: .42em;
+        letter-spacing: .42em; padding-left: .42em; text-transform: uppercase;
+        font-size: clamp(13px, 2.2vw, 22px); color: #e9d7a6; margin-bottom: .35em;
       }
       .intro-name {
-        font-family: "UnifrakturMaguntia", "Fraunces", Georgia, serif; font-weight: 400; line-height: 1;
-        font-size: clamp(64px, 13vw, 168px);
-        background: linear-gradient(180deg, #fff3c9 0%, #e6c77e 38%, #c9a45c 55%, #8a6a2c 100%);
+        font-family: "Almendra", "Fraunces", Georgia, serif; font-weight: 700; line-height: 1.05;
+        font-size: clamp(58px, 12vw, 156px); letter-spacing: .01em;
+        background: linear-gradient(180deg, #fff3c9 0%, #ecd08a 35%, #c9a45c 58%, #8a6a2c 100%);
         -webkit-background-clip: text; background-clip: text; color: transparent;
-        filter: drop-shadow(0 3px 0 #3a2a12) drop-shadow(0 8px 22px rgba(0,0,0,.85));
+        filter: drop-shadow(0 3px 0 #3a2a12) drop-shadow(0 10px 26px rgba(0,0,0,.8));
       }
       .intro-rule {
-        display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: .55em;
-        color: #c9a45c; font-family: "Cinzel", Georgia, serif; font-size: clamp(11px, 1.5vw, 15px);
-        font-size: clamp(18px, 2.4vw, 26px); text-shadow: 0 2px 8px rgba(0,0,0,.9); white-space: nowrap;
+        display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: .5em;
+        color: #c9a45c; font-size: clamp(18px, 2.4vw, 26px);
       }
       .intro-rule::before, .intro-rule::after {
-        content: ""; height: 1px; width: clamp(24px, 12vw, 140px);
+        content: ""; height: 1px; width: clamp(40px, 14vw, 170px);
         background: linear-gradient(90deg, transparent, #c9a45c);
       }
       .intro-rule::after { transform: scaleX(-1); }
+      /* server wake-up status, shown only if the server is still starting */
+      .intro-status {
+        position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
+        width: min(440px, calc(100% - 48px)); text-align: center; padding: 14px 18px 16px;
+        background: rgba(11,10,8,.72); border: 1px solid rgba(201,164,92,.35); border-radius: 6px; backdrop-filter: blur(6px);
+        opacity: 0; transition: opacity .6s ease; pointer-events: none;
+      }
+      #intro.waiting .intro-status { opacity: 1; }
+      .intro-status-text {
+        font: 700 14px/1.4 "Cinzel", Georgia, serif; letter-spacing: .22em; text-transform: uppercase;
+        color: #f0e2b8; text-shadow: 0 2px 10px rgba(0,0,0,.95);
+      }
+      .intro-status-sub { font: 500 12px/1.4 "Inter", system-ui, sans-serif; color: rgba(240,226,184,.75); margin-top: 6px; text-shadow: 0 1px 6px #000; }
+      .intro-bar { height: 3px; margin-top: 12px; border-radius: 2px; background: rgba(201,164,92,.2); overflow: hidden; }
+      .intro-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #8a6a2c, #ecd08a); transition: width .8s ease; }
       .intro-controls {
-        position: absolute; z-index: 3; right: 28px; bottom: 26px; display: flex; gap: 10px;
-        opacity: 0; animation: intro-fade .6s 1.2s forwards;
+        position: absolute; right: 28px; bottom: 26px; display: flex; gap: 10px;
+        opacity: 0; animation: intro-fade .6s 1.4s forwards;
       }
       .intro-controls button {
-        font: 600 12px/1 "Cinzel", Georgia, serif; letter-spacing: .18em; text-transform: uppercase;
+        font: 600 12px/1 "Cinzel", Georgia, serif; letter-spacing: .18em; text-transform: uppercase; white-space: nowrap;
         color: #e9d7a6; background: rgba(18,17,15,.6); border: 1px solid rgba(201,164,92,.6);
-        border-radius: 4px; padding: 9px 14px; white-space: nowrap; cursor: pointer; backdrop-filter: blur(4px);
+        border-radius: 4px; padding: 9px 14px; cursor: pointer; backdrop-filter: blur(4px);
       }
       .intro-controls button:hover, .intro-controls button:focus-visible { background: rgba(201,164,92,.25); outline: none; }
-      .intro-status {
-        position: absolute; z-index: 3; left: 0; right: 0; bottom: 30px; text-align: center;
-        font: 500 12px/1 "Cinzel", Georgia, serif; letter-spacing: .3em; text-transform: uppercase;
-        color: rgba(233,215,166,.85); opacity: 0; transition: opacity .5s;
-      }
-      #intro.waiting .intro-status { opacity: 1; animation: intro-pulse 1.6s ease-in-out infinite; }
-      #intro.leaving { opacity: 0; transform: scale(1.08); filter: blur(10px); pointer-events: none; }
-      #intro.leaving .intro-title { transition: transform 1.2s ease, opacity .8s; transform: translateY(-20px) scale(1.06); opacity: 0; }
+      #intro.leaving { opacity: 0; transform: scale(1.06); filter: blur(10px); pointer-events: none; }
       @keyframes intro-rise { to { opacity: 1; transform: none; filter: none; } }
+      @keyframes intro-away {
+        from { opacity: 1; transform: none; filter: none; letter-spacing: 0; }
+        to { opacity: 0; transform: translateY(-10px) scale(1.04); filter: blur(10px); }
+      }
       @keyframes intro-fade { to { opacity: 1; } }
-      @keyframes intro-pulse { 50% { opacity: .45; } }
       @media (max-width: 600px) {
-        #intro::after { inset: 8px; }
+        .intro-frame { inset: 8px; }
         .intro-controls { right: 50%; transform: translateX(50%); bottom: 22px; }
-        .intro-status { bottom: 70px; }
+        .intro-status { bottom: 84px; }
       }
       @media (prefers-reduced-motion: reduce) {
-        #intro, .intro-title, #intro.leaving .intro-title { transition: opacity .4s; animation-duration: .01s; filter: none; transform: none; }
-        #intro.leaving { transform: none; filter: none; }
+        #intro, #intro video, .intro-card { transition: opacity .4s; }
+        .intro-title, #intro.title-out .intro-title { animation-duration: .01s; filter: none; transform: none; }
+        #intro.leaving, #intro.holding video { transform: none; filter: none; }
       }
     </style>
   </head>
   <body>
     <div id="intro" role="dialog" aria-label="Welcome to Rookwise">
-      <video id="intro-video" muted playsinline autoplay preload="auto" poster="/intro/poster.jpg">
-        <source src="/intro/intro.mp4" type="video/mp4" />
-      </video>
-      <div class="intro-title">
-        <div class="intro-welcome">Welcome to</div>
-        <div class="intro-name">Rookwise</div>
-        <div class="intro-rule" aria-hidden="true">♜</div>
+      <video id="intro-video" muted playsinline preload="auto"></video>
+      <div class="intro-vignette"></div>
+      <div class="intro-card">
+        <div class="intro-title">
+          <div class="intro-welcome">Welcome to</div>
+          <div class="intro-name">Rookwise</div>
+          <div class="intro-rule" aria-hidden="true">♜</div>
+        </div>
       </div>
-      <div class="intro-status">The court assembles…</div>
+      <div class="intro-frame"></div>
+      <div class="intro-status" aria-live="polite">
+        <div class="intro-status-text" id="intro-status-text">Waking the server</div>
+        <div class="intro-status-sub" id="intro-status-sub">The first visit after a quiet spell takes up to a minute.</div>
+        <div class="intro-bar"><i id="intro-bar"></i></div>
+      </div>
       <div class="intro-controls">
         <button type="button" id="intro-sound" aria-pressed="false">Sound on</button>
         <button type="button" id="intro-skip">Enter</button>
@@ -120,45 +140,89 @@
         var video = document.getElementById("intro-video");
         var sound = document.getElementById("intro-sound");
         var skip = document.getElementById("intro-skip");
-        var videoDone = false, left = false;
-        var MAX_VIDEO_MS = 9000;   // if the video stalls on a slow line, stop waiting for it
-        var MAX_TOTAL_MS = 30000;  // never hold the user longer than this
+        var statusText = document.getElementById("intro-status-text");
+        var statusSub = document.getElementById("intro-status-sub");
+        var bar = document.getElementById("intro-bar");
 
-        function appReady() { return window.__rookwiseReady === true; }
+        var TITLE_MS = 2600;        // how long "Welcome to Rookwise" stays before fading away
+        var HOLD_MS = 1600;         // minimum hold on the last shot before entering
+        var MAX_VIDEO_MS = 14000;   // if the video stalls on a slow line, stop waiting for it
+        var MAX_WAKE_MS = 100000;   // never hold anyone longer than this for the server
+
+        var t0 = Date.now(), videoDone = false, serverUp = false, appUp = false, left = false, holdUntil = 0;
+
+        // Sharp 1080p on big or high-density screens with a decent connection, lighter 720p otherwise.
+        var conn = navigator.connection || {};
+        var px = Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1);
+        var big = px >= 1600 && !conn.saveData && !/(^|-)2g|3g/.test(conn.effectiveType || "");
+        video.poster = "/intro/poster.jpg";
+        video.src = big ? "/intro/intro-1080.mp4" : "/intro/intro-720.mp4";
+
+        // Wake the server straight away, while the title and video play.
+        function ping() {
+          if (serverUp || left) return;
+          var ctrl = window.AbortController ? new AbortController() : null;
+          var to = setTimeout(function () { if (ctrl) ctrl.abort(); }, 8000);
+          fetch("/api/health", { cache: "no-store", signal: ctrl && ctrl.signal })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) { clearTimeout(to); if (d && d.ok) { serverUp = true; check(); } else setTimeout(ping, 2000); })
+            .catch(function () { clearTimeout(to); setTimeout(ping, 2000); });
+        }
+        ping();
 
         function leave() {
           if (left) return;
           left = true;
-          intro.classList.remove("waiting");
           intro.classList.add("leaving");
-          // let the audio fade out with the picture
           var v = video.volume, step = setInterval(function () {
             v = Math.max(0, v - 0.1); video.volume = v; if (v === 0) clearInterval(step);
-          }, 90);
-          setTimeout(function () { video.pause(); intro.remove(); }, 1500);
+          }, 100);
+          setTimeout(function () { video.pause(); intro.remove(); }, 1600);
         }
 
-        function maybeLeave() {
-          if (!videoDone) return;
-          if (appReady()) leave(); else intro.classList.add("waiting");
+        function check() {
+          if (left || !videoDone) return;
+          if (serverUp && appUp) {
+            var wait = holdUntil - Date.now();
+            if (wait > 0) setTimeout(check, wait); else leave();
+            return;
+          }
+          intro.classList.add("waiting");
+          var s = Math.round((Date.now() - t0) / 1000);
+          statusText.textContent = serverUp ? "Opening the board" : "Waking the server · " + s + "s";
+          statusSub.textContent = serverUp ? "Almost there." : "The first visit after a quiet spell takes up to a minute.";
+          bar.style.width = (serverUp ? 95 : Math.min(90, (s / 60) * 90)) + "%";
+          if (Date.now() - t0 > MAX_WAKE_MS) leave(); else setTimeout(check, 1000);
         }
 
-        function finishVideo() { if (!videoDone) { videoDone = true; maybeLeave(); } }
+        function finishVideo() {
+          if (videoDone) return;
+          videoDone = true;
+          intro.classList.add("playing", "holding"); // stay on the last frame with a slow push-in
+          holdUntil = Date.now() + HOLD_MS;
+          check();
+        }
 
-        window.addEventListener("rookwise:ready", maybeLeave);
+        function startVideo() {
+          intro.classList.add("title-out");
+          setTimeout(function () {
+            intro.classList.add("playing");
+            var p = video.play && video.play();
+            if (p && p.catch) p.catch(function () { setTimeout(finishVideo, 1200); });
+          }, 650);
+          setTimeout(finishVideo, MAX_VIDEO_MS);
+        }
+
+        window.addEventListener("rookwise:ready", function () { appUp = true; check(); });
+        if (window.__rookwiseReady) appUp = true;
         video.addEventListener("ended", finishVideo);
-        video.addEventListener("error", function () { setTimeout(finishVideo, 2600); }, true);
-        setTimeout(finishVideo, MAX_VIDEO_MS);
-        setTimeout(leave, MAX_TOTAL_MS);
-
-        var p = video.play && video.play();
-        if (p && p.catch) p.catch(function () { setTimeout(finishVideo, 2600); });
+        video.addEventListener("error", function () { setTimeout(finishVideo, 1500); });
+        setTimeout(startVideo, TITLE_MS);
 
         sound.addEventListener("click", function () {
           video.muted = !video.muted;
           sound.setAttribute("aria-pressed", String(!video.muted));
           sound.textContent = video.muted ? "Sound on" : "Sound off";
-          if (!video.muted && video.paused && !videoDone) video.play();
         });
         skip.addEventListener("click", function () { videoDone = true; leave(); });
         document.addEventListener("keydown", function (e) { if (e.key === "Escape" && !left) skip.click(); });

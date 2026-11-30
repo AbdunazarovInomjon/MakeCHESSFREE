@@ -37,7 +37,7 @@ The repo includes a `render.yaml`, so Render can host the whole app (website, en
 
 1. Sign in at [render.com](https://render.com) with GitHub.
 2. Click **New → Blueprint** and pick this repository.
-3. When asked, paste your `ANTHROPIC_API_KEY`. It stays on the server and never reaches visitors' browsers.
+3. When asked, paste your `GEMINI_API_KEY` (free at [aistudio.google.com](https://aistudio.google.com/apikey)) or an `ANTHROPIC_API_KEY`. It stays on the server and never reaches visitors' browsers.
 4. Click **Apply**. After a few minutes the site is live at `https://rookwise-xxxx.onrender.com`.
 
 #### Database for accounts
@@ -50,20 +50,33 @@ Accounts, saved usernames and review stats need a Postgres database (`DATABASE_U
 
 The tables are created automatically on first start. Without `DATABASE_URL` the server keeps data in `data/dev-db.json`, which is fine locally but is wiped whenever a Render instance restarts. Render's free Postgres expires after 30 days unless upgraded; any other Postgres (for example Neon or Supabase) works too, just paste its connection string as `DATABASE_URL`.
 
-Render redeploys automatically on every push to `main`. On the free plan the site sleeps when idle and takes ~30 seconds to wake up on the first visit. The coach is limited to `TEACHER_RATE_LIMIT` questions per visitor per hour (30 by default) to protect your API budget.
+Render redeploys automatically on every push to `main`. On the free plan the web service sleeps when idle and takes up to a minute to wake up, and Render shows its own loading page meanwhile.
+
+#### Always-on front page (no Render loading page)
+
+Render **static sites** never sleep. Put the app on one and let it forward `/api` to the web service; the welcome intro then shows a "Waking the server" bar instead of Render's page:
+
+1. In Render, click **New → Static Site** and pick this repository.
+2. Build command: `npm ci --include=dev && npm run build`. Publish directory: `dist`.
+3. After it is created, open **Redirects/Rewrites** and add two rules, in this order:
+   - Source `/api/*`, Destination `https://YOUR-WEB-SERVICE.onrender.com/api/*`, Action **Rewrite**
+   - Source `/*`, Destination `/index.html`, Action **Rewrite**
+4. Share the static site's address. Accounts and the coach keep working because the API is reached through the same address. The coach is limited to `TEACHER_RATE_LIMIT` questions per visitor per hour (30 by default) to protect your API budget.
 
 ### Environment variables
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | (none) | Enables the AI teacher. The key stays on the server. |
-| `TEACHER_MODEL` | `claude-opus-5-5` | Claude model used by the teacher. |
-| `TEACHER_EFFORT` | `medium` | `low`, `medium` or `high`. Lower is faster and cheaper. |
+| `GEMINI_API_KEY` | (none) | Enables the AI coach with Google Gemini. Used first when set. The key stays on the server. |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model used by the coach. |
+| `ANTHROPIC_API_KEY` | (none) | Enables the AI coach with Claude instead, when no Gemini key is set. |
+| `TEACHER_MODEL` | `claude-opus-5-5` | Claude model used by the coach. |
+| `TEACHER_EFFORT` | `medium` | Claude only: `low`, `medium` or `high`. Lower is faster and cheaper. |
 | `TEACHER_RATE_LIMIT` | `30` | Coach requests allowed per visitor per hour. |
 | `DATABASE_URL` | (none) | Postgres connection string for accounts and reports. Without it a local JSON file is used. |
 | `PORT` | `8787` | API/production server port. |
 
-The teacher request enables the API's server-side fallback (`fallbacks: "default"`), so if a safety classifier declines a request it is retried on a suitable fallback model automatically.
+With Claude, the teacher request enables the API's server-side fallback (`fallbacks: "default"`), so if a safety classifier declines a request it is retried on a suitable fallback model automatically.
 
 ## How move classification works
 
@@ -84,7 +97,7 @@ Move accuracy uses `103.17 · e^(−0.0435 · loss) − 3.17`; a player's accura
 ## Project layout
 
 ```
-server/index.ts          Express API: /api/teacher (Claude, streamed), /api/health; serves dist/ in production
+server/index.ts          Express API: /api/teacher (Gemini or Claude, streamed via server/ai.ts), /api/health; serves dist/ in production
 src/lib/engine.ts        Stockfish Web Worker wrapper (UCI, MultiPV, cancellation)
 src/lib/review.ts        Game review: classification, accuracy
 src/lib/importers.ts     Chess.com and Lichess public API clients

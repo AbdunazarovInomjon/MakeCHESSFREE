@@ -10,7 +10,7 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
-      - key: ANTHROPIC_API_KEY
+      - key: GEMINI_API_KEY # AI coach (free key at aistudio.google.com); or set ANTHROPIC_API_KEY instead
         sync: false # you are asked for it when creating the service
       - key: TEACHER_MODEL
         value: claude-opus-5-5
