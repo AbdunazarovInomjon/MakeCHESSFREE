@@ -21,7 +21,16 @@
         position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
         opacity: 0; transition: opacity 1.1s ease;
       }
-      #intro.playing video { opacity: 1; }
+      #intro.playing video, #intro.playing #intro-bg { opacity: 1; }
+      /* blurred copy of the video that fills the space around it on tall (phone) screens */
+      #intro-bg {
+        position: absolute; inset: -8%; width: 116%; height: 116%; display: none;
+        filter: blur(22px) brightness(.5) saturate(1.1); opacity: 0; transition: opacity 1.1s ease;
+      }
+      @media (max-aspect-ratio: 6/5) {
+        #intro video { object-fit: contain; }
+        #intro-bg { display: block; }
+      }
       /* while the last shot holds, keep it alive with a slow push-in */
       #intro.holding video { transform: scale(1.07); transition: opacity 1.1s ease, transform 9s cubic-bezier(.25,.1,.25,1); }
       .intro-vignette {
@@ -43,10 +52,10 @@
       }
       .intro-title {
         opacity: 0; transform: translateY(16px) scale(.96); filter: blur(8px);
-        animation: intro-rise 1.4s .25s cubic-bezier(.2,.7,.2,1) forwards;
+        animation: intro-rise .6s .05s cubic-bezier(.2,.7,.2,1) forwards;
       }
-      #intro.title-out .intro-title { animation: intro-away 1.1s cubic-bezier(.4,0,.2,1) forwards; }
-      #intro.title-out .intro-card { opacity: 0; transition-delay: .35s; }
+      #intro.title-out .intro-title { animation: intro-away .6s cubic-bezier(.4,0,.2,1) forwards; }
+      #intro.title-out .intro-card { opacity: 0; transition: opacity .6s ease .1s; }
       .intro-welcome {
         font-family: "Cinzel", "Fraunces", Georgia, serif; font-weight: 700;
         letter-spacing: .42em; padding-left: .42em; text-transform: uppercase;
@@ -114,6 +123,7 @@
   </head>
   <body>
     <div id="intro" role="dialog" aria-label="Welcome to Rookwise">
+      <canvas id="intro-bg" width="48" height="27" aria-hidden="true"></canvas>
       <video id="intro-video" muted playsinline preload="auto"></video>
       <div class="intro-vignette"></div>
       <div class="intro-card">
@@ -144,8 +154,9 @@
         var statusSub = document.getElementById("intro-status-sub");
         var bar = document.getElementById("intro-bar");
 
-        var TITLE_MS = 2600;        // how long "Welcome to Rookwise" stays before fading away
-        var HOLD_MS = 1600;         // minimum hold on the last shot before entering
+        var TITLE_MS = 1000;        // "Welcome to Rookwise" shows for one second, then fades away
+        var ENTER_AT_MS = 8500;     // start entering the app here, so the intro is over by the 10th second
+        var HOLD_MS = 400;          // minimum hold on the last shot before entering
         var MAX_VIDEO_MS = 14000;   // if the video stalls on a slow line, stop waiting for it
         var MAX_WAKE_MS = 100000;   // never hold anyone longer than this for the server
 
@@ -199,7 +210,7 @@
           if (videoDone) return;
           videoDone = true;
           intro.classList.add("playing", "holding"); // stay on the last frame with a slow push-in
-          holdUntil = Date.now() + HOLD_MS;
+          holdUntil = Math.max(Date.now() + HOLD_MS, t0 + ENTER_AT_MS);
           check();
         }
 
@@ -209,9 +220,19 @@
             intro.classList.add("playing");
             var p = video.play && video.play();
             if (p && p.catch) p.catch(function () { setTimeout(finishVideo, 1200); });
-          }, 650);
+          }, 300);
           setTimeout(finishVideo, MAX_VIDEO_MS);
         }
+
+        // Feed the blurred background (only drawn when it is visible, on tall screens).
+        var bg = document.getElementById("intro-bg"), bgx = bg.getContext && bg.getContext("2d");
+        (function paint() {
+          if (left) return;
+          if (bgx && getComputedStyle(bg).display !== "none" && video.readyState >= 2) {
+            try { bgx.drawImage(video, 0, 0, bg.width, bg.height); } catch (e) {}
+          }
+          requestAnimationFrame(paint);
+        })();
 
         window.addEventListener("rookwise:ready", function () { appUp = true; check(); });
         if (window.__rookwiseReady) appUp = true;
