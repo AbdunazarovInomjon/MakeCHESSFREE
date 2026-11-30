@@ -294,7 +294,8 @@ code {
   width: 100%;
   aspect-ratio: 1;
   border-radius: 6px;
-  overflow: hidden;
+  /* Not clipped, so the brilliant flag can stand tall on the top row; the effect layers clip themselves. */
+  overflow: visible;
   user-select: none;
   touch-action: none;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.4);
@@ -3073,4 +3074,17 @@ button.el-line:hover:not(:disabled) {
     width: 20px;
     height: 20px;
   }
+}
+
+/* The effect layers clip to the board now that the board itself doesn't. */
+.fx-layer {
+  overflow: hidden;
+  border-radius: 6px;
+}
+.move-flag.flag-brilliant {
+  margin: 0;
+}
+.move-flag .flag-unfurl {
+  transform-box: fill-box;
+  transform-origin: 50% 0%;
 }

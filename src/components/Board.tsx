@@ -2,8 +2,21 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import { type Classification } from "../lib/review";
 import Badge from "./Badge";
-import { BrilliantFlag, GreatFlag } from "./Flag";
+import { BRILLIANT_POLE, BrilliantFlag, GreatFlag } from "./Flag";
+
 import { isMoveFx, playMoveFx } from "../lib/moveFx";
+
+/** Place the brilliant flag so its pole stands inside the move's square, beside the piece,
+ *  with the cloth flying over the next square (mirrored on the right-hand file). */
+function plantedFlag(x: number, y: number): React.CSSProperties {
+  const mirror = x === 7;
+  const w = y === 0 ? 8.5 : 11; // board %, smaller on the top row so it stays near the board
+  const h = w * BRILLIANT_POLE.aspect;
+  const poleX = (x + (mirror ? 0.17 : 0.83)) * 12.5;
+  const footY = (y + 0.94) * 12.5;
+  const pole = mirror ? 1 - BRILLIANT_POLE.x : BRILLIANT_POLE.x;
+  return { left: `${poleX - pole * w}%`, top: `${footY - BRILLIANT_POLE.foot * h}%`, width: `${w}%`, margin: 0 };
+}
 
 export interface Arrow {
   from: string;
@@ -348,9 +361,9 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           <div
             key={`${badge.square}-${badge.classification}-${fen}`}
             className={`move-flag flag-${badge.classification} ${badgeXY.x === 7 ? "on-left" : "on-right"}${badgeXY.y === 0 ? " top-row" : ""}`}
-            style={{ left: `${(badgeXY.x + (badgeXY.x === 7 ? 0 : 1)) * 12.5}%`, top: `${badgeXY.y * 12.5}%` }}
+            style={badge.classification === "brilliant" ? plantedFlag(badgeXY.x, badgeXY.y) : { left: `${(badgeXY.x + (badgeXY.x === 7 ? 0 : 1)) * 12.5}%`, top: `${badgeXY.y * 12.5}%` }}
           >
-            {badge.classification === "brilliant" ? <BrilliantFlag /> : <GreatFlag />}
+            {badge.classification === "brilliant" ? <BrilliantFlag mirror={badgeXY.x === 7} /> : <GreatFlag />}
           </div>
         )}
         {badge && badgeXY && badge.classification !== "brilliant" && badge.classification !== "great" && (
