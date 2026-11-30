@@ -148,8 +148,8 @@ export function GameSummaryCard({
             </>
           ) : (
             <div className="progress">
-              <div className="progress-label">Analysing with Stockfish… {Math.round(progress * 100)}%</div>
-              <div className="progress-track">
+              <div className="progress-label" id="review-progress-label">Analysing with Stockfish… {Math.round(progress * 100)}%</div>
+              <div className="progress-track" role="progressbar" aria-labelledby="review-progress-label" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
                 <div className="progress-fill" style={{ width: `${progress * 100}%` }} />
               </div>
             </div>
@@ -165,21 +165,17 @@ export function GameSummaryCard({
               {rows.map((c) => (
                 <tr key={c}>
                   <td className="gr-label">{CLASS_INFO[c].label}</td>
-                  <td className="gr-count" style={{ color: CLASS_INFO[c].color }}>
-                    {review.counts.w[c]}
-                  </td>
+                  <td className={`gr-count${review.counts.w[c] ? "" : " zero"}`}>{review.counts.w[c]}</td>
                   <td className="gr-icon">
                     <ClassIcon c={c} />
                   </td>
-                  <td className="gr-count" style={{ color: CLASS_INFO[c].color }}>
-                    {review.counts.b[c]}
-                  </td>
+                  <td className={`gr-count${review.counts.b[c] ? "" : " zero"}`}>{review.counts.b[c]}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button className="gr-more" onClick={() => setMore(!more)} title={more ? "Show less" : "Show all move types"}>
-            <svg viewBox="0 0 24 24" width="22" height="22" style={{ transform: more ? "rotate(180deg)" : undefined }}>
+          <button className="gr-more" onClick={() => setMore(!more)} title={more ? "Show less" : "Show all move types"} aria-label={more ? "Show fewer move types" : "Show all move types"} aria-expanded={more}>
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{ transform: more ? "rotate(180deg)" : undefined }}>
               <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>

@@ -4,3 +4,4 @@ public/engine
 .env
 *.log
 data
+.claude/settings.local.json

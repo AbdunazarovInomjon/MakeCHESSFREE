@@ -27,6 +27,7 @@ export function EvalGraph({ review, ply, onSelect }: { review: GameReview; ply: 
   return (
     <svg
       className="eval-graph"
+      aria-hidden="true"
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
       onClick={(e) => {
@@ -102,7 +103,13 @@ export function MoveList({
       const r = idx < divergeAt ? review?.moves[idx] : extra?.(idx);
       const info = r ? CLASS_INFO[r.classification] : null;
       return (
-        <button key={idx} className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`} onClick={() => onSelect(idx + 1)}>
+        <button
+          key={idx}
+          className={`mv ${ply === idx + 1 ? "active" : ""} ${idx >= divergeAt ? "variation" : ""}`}
+          aria-current={ply === idx + 1 ? "step" : undefined}
+          aria-label={`${n}${m.color === "w" ? "." : "..."} ${m.san}${info ? `, ${info.label}` : ""}`}
+          onClick={() => onSelect(idx + 1)}
+        >
           {info && LIST_ICON.has(r!.classification) ? <ClassIcon c={r!.classification} className="mv-badge" /> : <span className="mv-badge-gap" />}
           <span className="mv-san" style={info && NOTABLE.has(r!.classification) ? { color: info.color } : undefined}>
             <FigurineSan san={m.san} color={m.color} />
@@ -240,7 +247,7 @@ export function ImportPanel({
   return (
     <div className="import">
       {!fixed && (
-      <div className="seg">
+      <div className="seg" role="group" aria-label="Game source">
         {(["chesscom", "lichess", "pgn"] as const).map((s) => (
           <button
             key={s}
@@ -259,7 +266,7 @@ export function ImportPanel({
       )}
       {source === "pgn" ? (
         <div className="pgn-box">
-          <textarea value={pgn} onChange={(e) => setPgn(e.target.value)} placeholder="Paste a PGN here…" rows={8} />
+          <textarea aria-label="PGN" value={pgn} onChange={(e) => setPgn(e.target.value)} placeholder="Paste a PGN here…" rows={8} />
           <button className="primary" disabled={!pgn.trim()} onClick={() => onLoad(pgn, undefined, { source: "pgn" })}>
             Load PGN
           </button>
@@ -274,7 +281,7 @@ export function ImportPanel({
               if (user.trim()) void fetchGames();
             }}
           >
-            <input value={user} onChange={(e) => setUser(e.target.value)} placeholder={`${source === "chesscom" ? "Chess.com" : "Lichess"} username`} />
+            <input aria-label={`${source === "chesscom" ? "Chess.com" : "Lichess"} username`} value={user} onChange={(e) => setUser(e.target.value)} placeholder={`${source === "chesscom" ? "Chess.com" : "Lichess"} username`} />
             <button className="primary" disabled={loading || !user.trim()}>
               {loading ? "Loading…" : "Find games"}
             </button>
@@ -294,7 +301,11 @@ export function ImportPanel({
           )}
         </>
       )}
-      {error && <p className="error">{error}</p>}
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
       <div className="game-list">
         {games.map((g) => {
           const me = user.trim().toLowerCase();

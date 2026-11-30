@@ -15,17 +15,17 @@ export type Classification =
   | "forced";
 
 export const CLASS_INFO: Record<Classification, { label: string; symbol: string; color: string }> = {
-  brilliant: { label: "Brilliant", symbol: "!!", color: "#22d3ee" },
+  brilliant: { label: "Brilliant", symbol: "!!", color: "#2ec4b6" },
   book: { label: "Book", symbol: "📖", color: "#c8b48a" },
-  great: { label: "Great", symbol: "!", color: "#818cf8" },
-  best: { label: "Best", symbol: "★", color: "#34d399" },
-  excellent: { label: "Excellent", symbol: "✓", color: "#6ee7b7" },
+  great: { label: "Great", symbol: "!", color: "#4a8fe0" },
+  best: { label: "Best", symbol: "★", color: "#48b26b" },
+  excellent: { label: "Excellent", symbol: "✓", color: "#86c79a" },
   good: { label: "Good", symbol: "•", color: "#a3b8a0" },
-  forced: { label: "Forced", symbol: "□", color: "#94a3b8" },
-  inaccuracy: { label: "Inaccuracy", symbol: "?!", color: "#facc15" },
-  mistake: { label: "Mistake", symbol: "?", color: "#fb923c" },
-  miss: { label: "Miss", symbol: "✕", color: "#f472b6" },
-  blunder: { label: "Blunder", symbol: "??", color: "#ef4444" },
+  forced: { label: "Forced", symbol: "□", color: "#a39680" },
+  inaccuracy: { label: "Inaccuracy", symbol: "?!", color: "#e6c04a" },
+  mistake: { label: "Mistake", symbol: "?", color: "#e8893a" },
+  miss: { label: "Miss", symbol: "✕", color: "#cf6a86" },
+  blunder: { label: "Blunder", symbol: "??", color: "#cf2f3e" },
 };
 
 export const CLASS_ORDER: Classification[] = [
