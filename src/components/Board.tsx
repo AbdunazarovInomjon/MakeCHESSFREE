@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import { type Classification } from "../lib/review";
 import Badge from "./Badge";
+import { isMoveFx, playMoveFx } from "../lib/moveFx";
 
 export interface Arrow {
   from: string;
@@ -96,6 +97,11 @@ function reconcile(prev: Piece[], fen: string): Piece[] {
   return result as Piece[];
 }
 
+const PIECE_NAMES: Record<string, string> = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+function pieceName(p: Piece) {
+  return `${p.color === "w" ? "White" : "Black"} ${PIECE_NAMES[p.type]} on ${p.square}`;
+}
+
 export function squareXY(square: string, orientation: "w" | "b") {
   const f = square.charCodeAt(0) - 97;
   const r = +square[1] - 1;
@@ -103,19 +109,51 @@ export function squareXY(square: string, orientation: "w" | "b") {
 }
 
 export default function Board({ fen, orientation, lastMove, arrows = [], badge, fx, onMove, theme = "vintage", pieceSet = "carved" }: Props) {
-  const [pieces, setPieces] = useState<Piece[]>(() => reconcile([], fen));
+  // Pieces and the position they were reconciled for, so effects wait until they match.
+  const [{ pieces, piecesFen }, setPieceState] = useState(() => ({ pieces: reconcile([], fen), piecesFen: fen }));
   const [selected, setSelected] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: number; from: string; x: number; y: number } | null>(null);
   const [promo, setPromo] = useState<{ from: string; to: string; color: "w" | "b" } | null>(null);
   // The piece that was just dropped by drag: it is already under the cursor, so it must not slide.
   const [noSlide, setNoSlide] = useState<number | null>(null);
   const boardRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const underRef = useRef<HTMLDivElement>(null);
+  const fxStop = useRef<(() => void) | null>(null);
+  const fxPlayed = useRef<{ key: number; orientation: string } | null>(null);
 
   useLayoutEffect(() => {
-    setPieces((prev) => reconcile(prev, fen));
+    setPieceState((prev) => (prev.piecesFen === fen ? prev : { pieces: reconcile(prev.pieces, fen), piecesFen: fen }));
     setSelected(null);
     setPromo(null);
   }, [fen]);
+
+  // Play the classification effect once the moved piece is on its new square.
+  const ready = piecesFen === fen;
+  const fxKind = fx?.kind ?? null;
+  const fxSq = fx?.square ?? null;
+  useLayoutEffect(() => {
+    fxStop.current?.();
+    fxStop.current = null;
+    if (!ready || !fxSq || !isMoveFx(fxKind) || !fx) return;
+    // Flipping the board mid-effect just ends it; it doesn't play again.
+    if (fxPlayed.current?.key === fx.key && fxPlayed.current.orientation !== orientation) return;
+    const board = boardRef.current;
+    const piece = board?.querySelector<HTMLElement>(`.piece[data-sq="${fxSq}"]`);
+    const img = piece?.querySelector<HTMLElement>("img");
+    if (!board || !piece || !img || !stageRef.current || !underRef.current) return;
+    const { x, y } = squareXY(fxSq, orientation);
+    const sliding = piece.getAnimations().some((a) => typeof CSSTransition !== "undefined" && a instanceof CSSTransition);
+    const stop = playMoveFx({ kind: fxKind, board, piece, img, stage: stageRef.current, under: underRef.current, col: x, row: y, wait: sliding ? 180 : 0, knock: !selected && !drag });
+    fxStop.current = stop;
+    fxPlayed.current = { key: fx.key, orientation };
+    return () => {
+      stop();
+      if (fxStop.current === stop) fxStop.current = null;
+    };
+    // fx.key restarts the effect; orientation changes move the square.
+  }, [fx?.key, fxKind, fxSq, ready, orientation]);
+  useEffect(() => () => fxStop.current?.(), []);
 
 
   const chess = useMemo(() => new Chess(fen), [fen]);
@@ -164,6 +202,8 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     }
     if (p.color !== turn) return;
     e.preventDefault();
+    // Picking a piece up ends any running effect so its transforms don't fight the drag.
+    fxStop.current?.();
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     const rect = boardRef.current!.getBoundingClientRect();
     setDrag({ id: p.id, from: p.square, x: e.clientX - rect.left, y: e.clientY - rect.top });
@@ -229,7 +269,7 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
     <div className={`board-wrap theme-${theme} pieces-${pieceSet}`}>
       <div
         ref={boardRef}
-        className={`board ${fx?.kind === "brilliant" ? `land-${fx.key % 2}` : ""}`}
+        className="board"
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onContextMenu={(e) => e.preventDefault()}
@@ -241,21 +281,21 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           const dragging = drag?.id === p.id;
           const mated = fx?.kind === "mate" && fx.matedKing === p.square && p.type === "k";
           const winner = fx?.kind === "mate" && fx.winnerKing === p.square && p.type === "k";
-          const anim = fx && fx.square === p.square && (fx.kind === "brilliant" || fx.kind === "great" || fx.kind === "blunder") ? fx.kind : null;
           const style: React.CSSProperties = dragging
             ? { left: 0, top: 0, transform: `translate(calc(${drag!.x}px - 50%), calc(${drag!.y}px - 50%))`, transition: "none", zIndex: 30 }
             : { left: `${x * 12.5}%`, top: `${y * 12.5}%`, ...(noSlide === p.id ? { transition: "none" } : {}) };
           return (
             <div
               key={p.id}
-              className={`piece ${dragging ? "dragging" : ""} ${mated ? "mated" : ""} ${winner ? "winner" : ""} ${anim && !dragging ? `anim-${anim}` : ""}`}
+              className={`piece ${dragging ? "dragging" : ""} ${mated ? "mated" : ""} ${winner ? "winner" : ""}`}
+              data-sq={p.square}
               style={style}
               onPointerDown={(e) => onPointerDown(e, p)}
               onClick={() => {
                 if (selected && selected !== p.square) onSquareClick(p.square);
               }}
             >
-              <img key={anim ? fx!.key : "still"} src={pieceUrl(pieceSet, p.color, p.type)} alt={`${p.color}${p.type}`} draggable={false} />
+              <img src={pieceUrl(pieceSet, p.color, p.type)} alt={pieceName(p)} draggable={false} />
               {mated && <span key={fx!.key} className="mate-x">#</span>}
             </div>
           );
@@ -313,8 +353,10 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           </div>
         )}
 
-        {fx && fx.kind === "blunder" && fxSquare && <BlunderCracks key={`u${fx.key}`} x={fxSquare.x} y={fxSquare.y} />}
-        {fx && fx.kind && fxSquare && <FxLayer key={fx.key} fx={fx} x={fxSquare.x} y={fxSquare.y} />}
+        {/* Effect layers filled by moveFx: under the pieces and above them. */}
+        <div ref={underRef} className="fx-layer fx-under" aria-hidden="true" />
+        <div ref={stageRef} className="fx-layer fx-stage" aria-hidden="true" />
+        {fx && fx.kind === "mate" && fxSquare && <FxLayer key={fx.key} fx={fx} x={fxSquare.x} y={fxSquare.y} />}
         {fx && fx.kind === "mate" && <MateBanner key={`mate-${fx.key}`} label={fx.winnerLabel ?? "Checkmate"} />}
 
         {promo && (
@@ -340,87 +382,14 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
   );
 }
 
-/** Square-anchored celebration / warning effects. */
+/** Rings around the mated king. Move classifications are drawn by moveFx. */
 function FxLayer({ fx, x, y }: { fx: BoardFx; x: number; y: number }) {
-  const kind = fx.kind!;
-  const style = { left: `${x * 12.5}%`, top: `${y * 12.5}%` };
-  const edge = `${y < 1 ? " near-top" : ""}${x < 1 ? " near-left" : x > 6 ? " near-right" : ""}`;
-  if (kind === "brilliant") {
-    // "Royal Awakening": the piece jumps and lands (see .anim-brilliant), then a turquoise
-    // shockwave with glowing particles, and a wisp of smoke before it fades.
-    return (
-      <div className={"fx fx-brilliant" + edge} style={style}>
-        <div className="land-flash" />
-        <div className="shock" />
-        <div className="shock s2" />
-        {Array.from({ length: 16 }).map((_, i) => (
-          <span key={i} className="mote" style={{ ["--a" as string]: `${22.5 * i + (i % 2) * 8}deg`, ["--d" as string]: `${0.75 + (i % 4) * 0.22}` }} />
-        ))}
-        {Array.from({ length: 7 }).map((_, i) => (
-          <span key={`s${i}`} className="smoke" style={{ ["--a" as string]: `${(360 / 7) * i + 12}deg`, ["--s" as string]: `${0.8 + (i % 3) * 0.2}` }} />
-        ))}
-        <div className="fx-label">Brilliant!!</div>
-      </div>
-    );
-  }
-  if (kind === "great") {
-    // "Rising Power": the piece levitates (see .anim-great) and releases a blue energy pulse.
-    return (
-      <div className={"fx fx-great" + edge} style={style}>
-        <div className="aura" />
-        <div className="pulse" />
-        <div className="pulse p2" />
-        <div className="pulse p3" />
-        <div className="fx-label">Great move!</div>
-      </div>
-    );
-  }
-  if (kind === "blunder") {
-    // "Fallen Pride": the piece trembles (see .anim-blunder); cracks are drawn under it by BlunderCracks.
-    return (
-      <div className={"fx fx-blunder" + edge} style={style}>
-        <div className="fx-label">Blunder??</div>
-      </div>
-    );
-  }
-  if (kind === "best") {
-    return (
-      <div className={"fx fx-best" + edge} style={style}>
-        <div className="fx-ring" />
-      </div>
-    );
-  }
-  if (kind === "mistake" || kind === "miss") {
-    return (
-      <div className={`fx fx-mistake${edge}`} style={style}>
-        <div className="fx-flash" />
-        <div className="fx-label">{kind === "miss" ? "Missed it" : "Mistake?"}</div>
-      </div>
-    );
-  }
-  if (kind === "mate") {
-    return (
-      <div className={"fx fx-mate" + edge} style={style}>
-        <div className="fx-ring" />
-        <div className="fx-ring r2" />
-        <div className="fx-ring r3" />
-      </div>
-    );
-  }
-  return null;
-}
-
-/** Crimson cracks spreading over the square, drawn underneath the trembling piece. */
-function BlunderCracks({ x, y }: { x: number; y: number }) {
+  if (fx.kind !== "mate") return null;
   return (
-    <div className="fx-under" style={{ left: `${x * 12.5}%`, top: `${y * 12.5}%` }}>
-      <div className="blood-glow" />
-      <svg className="cracks" viewBox="0 0 100 100">
-        <path className="c1" d="M50 62 L38 44 L24 40 L10 22 M38 44 L34 26 L40 8" />
-        <path className="c2" d="M50 62 L66 50 L80 52 L94 36 M66 50 L72 30 L88 16" />
-        <path className="c3" d="M50 62 L44 80 L30 88 L18 98 M44 80 L52 96" />
-        <path className="c4" d="M50 62 L68 74 L76 92 M68 74 L92 78 M24 40 L6 48 M80 52 L96 62" />
-      </svg>
+    <div className="fx fx-mate" style={{ left: `${x * 12.5}%`, top: `${y * 12.5}%` }} aria-hidden="true">
+      <div className="fx-ring" />
+      <div className="fx-ring r2" />
+      <div className="fx-ring r3" />
     </div>
   );
 }
@@ -435,7 +404,7 @@ function MateBanner({ label }: { label: string }) {
             style={{
               left: `${(i * 37) % 100}%`,
               animationDelay: `${(i % 9) * 0.07}s`,
-              background: ["#fbbf24", "#22d3ee", "#a78bfa", "#f472b6", "#34d399"][i % 5],
+              background: ["#c9a45c", "#2ec4b6", "#4a8fe0", "#cf6a86", "#48b26b"][i % 5],
               ["--r" as string]: `${(i * 53) % 360}deg`,
             }}
           />

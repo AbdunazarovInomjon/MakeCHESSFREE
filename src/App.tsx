@@ -12,6 +12,9 @@ import { Engine, ENGINE_FLAVORS, formatScore, negate, type EngineFlavor, type En
 import { emptyGame, gameStatus, kingSquare, legalCount, parsePgn, pvToSan, tryMove, playUci, type GameData, type MoveRec } from "./lib/game";
 import { CLASS_INFO, classifyMove, positionFromResult, reviewGame, type GameReview, type MoveReview } from "./lib/review";
 import { isMuted, setMuted, sounds } from "./lib/sounds";
+import { FX_DURATION, isMoveFx } from "./lib/moveFx";
+import Icon from "./components/Icons";
+import SettingsMenu from "./components/SettingsMenu";
 
 type Tab = "games" | "review" | "coach";
 type View = { name: "analyze" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
@@ -305,13 +308,18 @@ export default function App() {
       setAutoplay(false);
       return;
     }
-    const t = setTimeout(() => goTo(ply + 1), 1300);
+    // Give a celebration time to finish before the next move (not under reduced motion).
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const fxLen = !reduced && fx && isMoveFx(fx.kind) ? FX_DURATION[fx.kind] + 180 + 350 : 0;
+    const t = setTimeout(() => goTo(ply + 1), Math.max(1300, fxLen));
     return () => clearTimeout(t);
-  }, [autoplay, ply, line.length, goTo, tab, stage]);
+  }, [autoplay, ply, line.length, goTo, tab, stage, fx]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      const t = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
+      if (t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable)) return;
       if (e.key === "ArrowLeft") goTo(ply - 1);
       else if (e.key === "ArrowRight") goTo(ply + 1);
       else if (e.key === "ArrowUp" || e.key === "Home") goTo(0);
@@ -581,42 +589,83 @@ export default function App() {
     </div>
   );
 
+  // Read out the move and its classification for screen readers as soon as it is known.
+  const announce = current ? `${moveLabel(current)}${curReview ? `, ${CLASS_INFO[curReview.classification].label.toLowerCase()} move` : ""}` : "";
+
+  const engineDetails = (
+    <details className="engine-lines" open={engineOpen} onToggle={(e) => setEngineOpen((e.currentTarget as HTMLDetailsElement).open)}>
+      <summary className="el-head">
+        <span>Stockfish 19 · engine lines</span>
+        <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `${formatScore(liveScore)} · depth ${live.depth}` : "thinking…"}</span>
+      </summary>
+      <div className="engine-settings">
+        <label>
+          Engine
+          <select aria-label="Engine" value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
+            {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
+              <option key={f} value={f}>
+                {ENGINE_FLAVORS[f].label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Depth
+          <select aria-label="Depth" value={depth} onChange={(e) => setDepth(+e.target.value)}>
+            {[10, 12, 14, 16, 18, 20, 22].map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {engineNote && <div className="engine-note">{engineNote}</div>}
+      {!status.over &&
+        live?.lines.map((l) => {
+          const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
+          return (
+            <button type="button" className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Play this line on the board">
+              <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
+              <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
+            </button>
+          );
+        })}
+    </details>
+  );
+
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand">
+        <a className="brand" href="#/">
           <span className="logo">
             <img src={`${import.meta.env.BASE_URL}pieces/cburnett/wR.svg`} alt="" />
           </span>
-          <span className="brand-name">Rookwise</span>
+          <h1 className="brand-name">Rookwise</h1>
           <span className="brand-tag">game review · engine · coach</span>
-        </div>
-        <nav className="top-nav">
-          <a href="#/" className={view.name === "analyze" ? "on" : ""}>Analyze</a>
-          {user && <a href="#/home" className={view.name === "home" || view.name === "report" ? "on" : ""}>My home</a>}
+        </a>
+        <nav className="top-nav" aria-label="Main">
+          <a href="#/" className={view.name === "analyze" ? "on" : ""} aria-current={view.name === "analyze" ? "page" : undefined}>
+            Analyze
+          </a>
+          {user && (
+            <a href="#/home" className={view.name === "home" || view.name === "report" ? "on" : ""} aria-current={view.name === "home" || view.name === "report" ? "page" : undefined}>
+              My home
+            </a>
+          )}
         </nav>
         <div className="top-controls">
-          <select value={theme} onChange={(e) => setTheme(e.target.value)} title="Board theme">
-            <option value="vintage">Vintage</option>
-            <option value="walnut">Walnut</option>
-            <option value="slate">Slate</option>
-            <option value="rose">Rosewood</option>
-            <option value="ice">Glacier</option>
-          </select>
-          <select value={pieceSet} onChange={(e) => setPieceSet(e.target.value)} title="Pieces">
-            <option value="carved">Carved pieces</option>
-            <option value="cburnett">Classic pieces</option>
-          </select>
-          <button
-            className="icon-btn"
-            title={muted ? "Unmute" : "Mute"}
-            onClick={() => {
-              setMuted(!muted);
-              setMutedState(!muted);
+          <SettingsMenu
+            theme={theme}
+            setTheme={setTheme}
+            pieceSet={pieceSet}
+            setPieceSet={setPieceSet}
+            muted={muted}
+            setMuted={(m) => {
+              setMuted(m);
+              setMutedState(m);
             }}
-          >
-            {muted ? "🔇" : "🔊"}
-          </button>
+          />
           {!DEMO &&
             (user ? (
               <button
@@ -681,7 +730,7 @@ export default function App() {
           }}
         />
       ) : null}
-      <main className="layout" hidden={view.name !== "analyze"}>
+      <main className={`layout${tab === "review" && stage === "moves" ? " review-moves" : ""}`} hidden={view.name !== "analyze"}>
         <section className="board-col">
           <PlayerBar side={top} />
           <div className="board-row">
@@ -713,34 +762,37 @@ export default function App() {
         </section>
 
         <aside className="side">
-          <nav className="tabs">
-            <button className={tab === "games" ? "on" : ""} onClick={() => setTab("games")}>
-              Games
-            </button>
-            <button className={tab === "review" ? "on" : ""} onClick={() => setTab("review")}>
-              Review
-            </button>
-            <button className={tab === "coach" ? "on" : ""} onClick={() => setTab("coach")}>
-              Coach
-            </button>
-          </nav>
+          <div className="tabs" role="tablist" aria-label="Panels">
+            {(["games", "review", "coach"] as Tab[]).map((t) => (
+              <button key={t} role="tab" id={`tab-${t}`} aria-selected={tab === t} aria-controls={`panel-${t}`} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+                {t[0].toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+          </div>
+          <div className="sr-only" aria-live="polite" aria-atomic="true">
+            {announce}
+          </div>
 
           {current && tab === "coach" && (
             <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} />
           )}
 
-          <div className="tab-body" hidden={tab !== "games"}>
+          <div className="tab-body" role="tabpanel" id="panel-games" aria-labelledby="tab-games" hidden={tab !== "games"}>
             <ImportPanel onLoad={loadPgn} />
             {user && accounts.length > 0 && (
               <p className="muted small">Games from your saved accounts are added to their report after the review. <a href="#/home">Your home page</a></p>
             )}
-            {loadError && <p className="error">{loadError}</p>}
+            {loadError && (
+              <p className="error" role="alert">
+                {loadError}
+              </p>
+            )}
             <button className="ghost" onClick={() => newBoard()}>
               New empty board
             </button>
           </div>
 
-          <div className="tab-body" hidden={tab !== "review"}>
+          <div className="tab-body review-body" role="tabpanel" id="panel-review" aria-labelledby="tab-review" hidden={tab !== "review"}>
             {saveNote && <p className="save-note">{saveNote}</p>}
             {stage === "summary" && game.moves.length > 0 ? (
               <>
@@ -766,13 +818,15 @@ export default function App() {
                     if (ply === 0) goTo(1);
                   }}
                 />
+                {engineDetails}
               </>
             ) : (
               <div className="gr-moves">
+                <div className="gr-top">
                 <div className="gr-title">
                   {game.moves.length > 0 ? (
                     <button className="link-btn" onClick={() => setStage("summary")}>
-                      ‹ Summary
+                      <Icon name="chevronLeft" size={16} /> Summary
                     </button>
                   ) : (
                     <span>Analysis</span>
@@ -794,16 +848,17 @@ export default function App() {
                   <button
                     className="hint-btn"
                     disabled={!live?.lines[0] || status.over}
+                    aria-pressed={hintFen === fen}
                     onClick={() => setHintFen(hintFen === fen ? null : fen)}
                     title="Show the engine's best move in this position"
                   >
-                    💡 Best move
+                    <Icon name="bulb" /> Best move
                   </button>
                   <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
-                    ▶ Show line
+                    <Icon name="line" /> Show line
                   </button>
-                  <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)">
-                    ⇅
+                  <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)" aria-label="Flip board">
+                    <Icon name="flip" />
                   </button>
                   <label className="toggle">
                     <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
@@ -839,18 +894,16 @@ export default function App() {
                       setExplainReq((n) => n + 1);
                     }}
                   >
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2h5c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-                    </svg>
+                    <Icon name="explain" />
                     Explain
                   </button>
-                  <button className="next-btn" disabled={ply >= line.length} onClick={() => goTo(ply + 1)}>
-                    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                      <path d="M4 12h15M13 6l6 6-6 6" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
+                  <button className="next-btn primary" disabled={ply >= line.length} onClick={() => goTo(ply + 1)}>
+                    <Icon name="arrowRight" />
                     Next
                   </button>
                 </div>
+                </div>
+                <div className="gr-scroll">
                 {inVariation && (
                   <button
                     className="ghost"
@@ -860,7 +913,7 @@ export default function App() {
                       setFx(null);
                     }}
                   >
-                    ↩ Back to game
+                    <Icon name="back" /> Back to game
                   </button>
                 )}
                 <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} extra={varOf} />
@@ -873,67 +926,30 @@ export default function App() {
                     setFx(null);
                   }}
                 />}
-                <div className="gr-nav">
-                  <button onClick={() => goTo(0)} title="Start">
-                    ⏮
+                {engineDetails}
+                </div>
+                <div className="gr-nav" role="group" aria-label="Move navigation">
+                  <button onClick={() => goTo(0)} disabled={ply === 0} title="Start (Home)" aria-label="First move">
+                    <Icon name="first" />
                   </button>
-                  <button onClick={() => goTo(ply - 1)} title="Back">
-                    ◀
+                  <button onClick={() => goTo(ply - 1)} disabled={ply === 0} title="Back (←)" aria-label="Previous move">
+                    <Icon name="prev" />
                   </button>
-                  <button className={autoplay ? "on" : ""} onClick={() => setAutoplay(!autoplay)} title={autoplay ? "Pause" : "Play through the game"}>
-                    {autoplay ? "⏸" : "▶"}
+                  <button className={autoplay ? "on" : ""} onClick={() => setAutoplay(!autoplay)} title={autoplay ? "Pause" : "Play through the game"} aria-label={autoplay ? "Pause autoplay" : "Play through the game"} aria-pressed={autoplay}>
+                    <Icon name={autoplay ? "pause" : "play"} />
                   </button>
-                  <button onClick={() => goTo(ply + 1)} title="Forward">
-                    ▷
+                  <button onClick={() => goTo(ply + 1)} disabled={ply >= line.length} title="Forward (→)" aria-label="Next move">
+                    <Icon name="next" />
                   </button>
-                  <button onClick={() => goTo(line.length)} title="End">
-                    ⏭
+                  <button onClick={() => goTo(line.length)} disabled={ply >= line.length} title="End (End)" aria-label="Last move">
+                    <Icon name="last" />
                   </button>
                 </div>
               </div>
             )}
-            <details className="engine-lines" open={engineOpen} onToggle={(e) => setEngineOpen((e.currentTarget as HTMLDetailsElement).open)}>
-              <summary className="el-head">
-                <span>Stockfish 19 · engine lines</span>
-                <span className="muted">{status.over ? (status.mate ? "Checkmate" : "Draw") : live ? `${formatScore(liveScore)} · depth ${live.depth}` : "thinking…"}</span>
-              </summary>
-              <div className="engine-settings">
-                <label>
-                  Engine
-                  <select value={flavor} onChange={(e) => setFlavor(e.target.value as EngineFlavor)}>
-                    {(Object.keys(ENGINE_FLAVORS) as EngineFlavor[]).map((f) => (
-                      <option key={f} value={f}>
-                        {ENGINE_FLAVORS[f].label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Depth
-                  <select value={depth} onChange={(e) => setDepth(+e.target.value)}>
-                    {[10, 12, 14, 16, 18, 20, 22].map((d) => (
-                      <option key={d} value={d}>
-                        {d}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {engineNote && <div className="engine-note">{engineNote}</div>}
-              {!status.over &&
-                live?.lines.map((l) => {
-                  const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
-                  return (
-                    <div className="el-line clickable" key={l.multipv} onClick={() => playLine(l.pv)} title="Click to play this line on the board">
-                      <span className={`el-score ${(s.type === "mate" ? s.value > 0 : s.value >= 0) ? "pos" : "neg"}`}>{formatScore(s)}</span>
-                      <span className="el-pv">{pvToSan(fen, l.pv, 10).join(" ")}</span>
-                    </div>
-                  );
-                })}
-            </details>
           </div>
 
-          <div className="tab-body" hidden={tab !== "coach"}>
+          <div className="tab-body" role="tabpanel" id="panel-coach" aria-labelledby="tab-coach" hidden={tab !== "coach"}>
             <Teacher
               gameKey={gameKey}
               canExplain={ply > 0}
