@@ -53,10 +53,22 @@ function svgEl<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<strin
 }
 
 /** An SVG canvas centred on the square, `span` squares wide, in square units (origin = centre). */
-function canvas(parent: Element, span: number, cls = "fx-canvas") {
+function canvas(parent: Element, span: number, cls = "fx-canvas", dy = 0) {
   const s = svgEl("svg", { viewBox: `${-span / 2} ${-span / 2} ${span} ${span}`, class: cls }, parent);
-  s.style.cssText = `left:${50 - (span * 100) / 2}%;top:${50 - (span * 100) / 2}%;width:${span * 100}%;height:${span * 100}%`;
+  s.style.cssText = `left:${50 - (span * 100) / 2}%;top:${50 + dy * 100 - (span * 100) / 2}%;width:${span * 100}%;height:${span * 100}%`;
   return s;
+}
+
+let gid = 0;
+/** A radial gradient for a canvas, fading from `color` at the centre to transparent. */
+function radial(c: SVGElement, color: string, r: number, peak = 0.75) {
+  const id = `fxg${++gid}`;
+  const defs = svgEl("defs", {}, c);
+  const g = svgEl("radialGradient", { id, cx: 0, cy: 0, r, gradientUnits: "userSpaceOnUse" }, defs);
+  svgEl("stop", { offset: 0, "stop-color": color, "stop-opacity": peak }, g);
+  svgEl("stop", { offset: 0.55, "stop-color": color, "stop-opacity": peak * 0.35 }, g);
+  svgEl("stop", { offset: 1, "stop-color": color, "stop-opacity": 0 }, g);
+  return `url(#${id})`;
 }
 
 function prefersReducedMotion() {
@@ -65,17 +77,20 @@ function prefersReducedMotion() {
 
 /** A glow in the shape of the piece, sitting behind it inside the piece wrapper. */
 function aura(piece: HTMLElement, img: HTMLElement, cls: string) {
+  // The blur sits on the wrapper and the piece-shaped mask on the child, so the mask does
+  // not cut the blur off at the silhouette.
   const a = document.createElement("div");
   a.className = `fx-aura ${cls}`;
+  const shape = el("div", "fx-aura-shape", a);
   const src = (img as HTMLImageElement).currentSrc || (img as HTMLImageElement).src;
-  if (src) a.style.setProperty("--piece", `url("${src}")`);
+  if (src) shape.style.setProperty("--piece", `url("${src}")`);
   piece.insertBefore(a, img);
   return a;
 }
 
 /** The classification banner on the board, hidden until the effect unfurls it. */
 function banner(board: HTMLElement) {
-  return board.querySelector<HTMLElement>(".move-badge > *");
+  return board.querySelector<HTMLElement>(".move-flag > svg") ?? board.querySelector<HTMLElement>(".move-badge > *");
 }
 
 export function playMoveFx(o: MoveFxOptions): () => void {
@@ -166,94 +181,141 @@ function unfurl(tl: Timeline, flag: HTMLElement | null, at: number) {
   tl.add(flag, { opacity: [{ to: 1, duration: 60 }], scaleY: { to: 1, duration: 170, ease: "outCubic" }, rotate: { to: 0, duration: 200, ease: "outSine" } }, at);
 }
 
-/** Magic circle: an outer rune ring and an inner geometric ring turning opposite ways. */
-function magicCircle(parent: HTMLElement, tone: string) {
-  const c = canvas(parent, 1.9, "fx-canvas fx-circle " + tone);
-  const outer = svgEl("g", { class: "fx-spin" }, c);
-  svgEl("circle", { cx: 0, cy: 0, r: 0.8, class: "mc-line" }, outer);
-  svgEl("circle", { cx: 0, cy: 0, r: 0.72, class: "mc-runes" }, outer);
-  // Rune marks around the outer band.
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    const x = Math.cos(a) * 0.76;
-    const y = Math.sin(a) * 0.76;
-    const r = (a * 180) / Math.PI + 90;
-    const g = svgEl("g", { transform: `translate(${x.toFixed(3)} ${y.toFixed(3)}) rotate(${r.toFixed(1)})` }, outer);
-    svgEl("path", { d: i % 3 === 0 ? "M-0.03 -0.03 L0 0.03 L0.03 -0.03" : i % 3 === 1 ? "M-0.03 0 H0.03 M0 -0.03 V0.03" : "M-0.025 -0.03 V0.03 M0.025 -0.03 V0.03", class: "mc-glyph" }, g);
+/** Magic circle seen in perspective at the piece's base: rune bands, ticks and a star,
+ *  with the outer and inner parts turning opposite ways. */
+function magicCircle(parent: HTMLElement, tone: string, span: number) {
+  const c = canvas(parent, span, `fx-canvas fx-circle ${tone}`, 0.28);
+  const flat = svgEl("g", { transform: "scale(1 0.5)" }, c);
+  const R = span / 2 - 0.05;
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.98, fill: radial(c, tone === "teal" ? "#5ff2e2" : "#5aa2ff", R, 0.45) }, flat);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.97, class: "mc-halo" }, flat);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.7, class: "mc-halo" }, flat);
+  const outer = svgEl("g", { class: "fx-spin" }, flat);
+  svgEl("circle", { cx: 0, cy: 0, r: R, class: "mc-line" }, outer);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.9, class: "mc-line thin" }, outer);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.95, class: "mc-runes" }, outer);
+  const glyphs = ["M-1 -1 L0 1 L1 -1", "M-1 0 H1 M0 -1 V1", "M-0.8 -1 V1 M0.8 -1 V1", "M-1 1 L0 -1 L1 1 M-0.5 0 H0.5", "M0 -1 V1 M-1 -0.3 L0 -1 L1 -0.3"];
+  const n = 24;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const g = svgEl("g", { transform: `translate(${(Math.cos(a) * R * 0.95).toFixed(3)} ${(Math.sin(a) * R * 0.95).toFixed(3)}) rotate(${((a * 180) / Math.PI + 90).toFixed(1)}) scale(${(R * 0.035).toFixed(3)})` }, outer);
+    svgEl("path", { d: glyphs[i % glyphs.length], class: "mc-glyph" }, g);
   }
-  const inner = svgEl("g", { class: "fx-spin" }, c);
-  svgEl("circle", { cx: 0, cy: 0, r: 0.56, class: "mc-line thin" }, inner);
-  const hex = (k: number) =>
-    Array.from({ length: 3 }, (_, i) => {
-      const a = ((i * 120 + k) * Math.PI) / 180;
-      return `${(Math.cos(a) * 0.56).toFixed(3)} ${(Math.sin(a) * 0.56).toFixed(3)}`;
+  const inner = svgEl("g", { class: "fx-spin" }, flat);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.72, class: "mc-line" }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.66, class: "mc-ticks" }, inner);
+  const star = (k: number) =>
+    Array.from({ length: 4 }, (_, i) => {
+      const a = ((i * 90 + k) * Math.PI) / 180;
+      return `${(Math.cos(a) * R * 0.62).toFixed(3)} ${(Math.sin(a) * R * 0.62).toFixed(3)}`;
     }).join(" L");
-  svgEl("path", { d: `M${hex(-90)} Z M${hex(90)} Z`, class: "mc-line thin" }, inner);
-  svgEl("circle", { cx: 0, cy: 0, r: 0.3, class: "mc-line thin" }, inner);
+  svgEl("path", { d: `M${star(0)} Z M${star(45)} Z`, class: "mc-line thin" }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.36, class: "mc-line thin" }, inner);
+  svgEl("circle", { cx: 0, cy: 0, r: R * 0.3, class: "mc-runes" }, inner);
   return { c, outer, inner };
 }
 
-/** Royal Awakening: a magic circle forms, the piece rises and lands hard, the board shakes,
- *  and a shockwave rolls across the board making every piece hop in turn. One second. */
+/** Light rays fanning out across the board from the piece, under the pieces. */
+function rays(parent: HTMLElement, span: number) {
+  const c = canvas(parent, span, "fx-canvas fx-rays", 0.28);
+  const fill = radial(c, "#8ff7ec", span / 2, 0.55);
+  svgEl("ellipse", { cx: 0, cy: 0, rx: span * 0.36, ry: span * 0.29, fill: radial(c, "#3fd8c6", span * 0.36, 0.32) }, c);
+  const g = svgEl("g", {}, c);
+  const L = span / 2;
+  const N = 44;
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2 + Math.sin(i * 7.3) * 0.05;
+    const w = i % 5 === 0 ? 0.045 : i % 2 ? 0.012 : 0.022;
+    const len = L * (0.55 + 0.45 * Math.abs(Math.sin(i * 2.17)));
+    const p = (d: number) => `${(Math.cos(a + d) * len).toFixed(3)} ${(Math.sin(a + d) * len * 0.8).toFixed(3)}`;
+    svgEl("path", { d: `M0 0 L${p(-w)} L${p(w)} Z`, fill }, g);
+  }
+  return { c, g };
+}
+
+/** A wide glowing ring with sparks, flattened like the circle. */
+function wideRing(parent: HTMLElement, span: number) {
+  const c = canvas(parent, span, "fx-canvas fx-wide", 0.28);
+  const flat = svgEl("g", { transform: "scale(1 0.82)" }, c);
+  const g = svgEl("g", { class: "fx-spin" }, flat);
+  const r = span / 2 - 0.3;
+  svgEl("circle", { cx: 0, cy: 0, r, class: "wr-glow" }, g);
+  svgEl("circle", { cx: 0, cy: 0, r, class: "wr-core" }, g);
+  svgEl("circle", { cx: 0, cy: 0, r: r * 1.02, class: "wr-sparks" }, g);
+  svgEl("circle", { cx: 0, cy: 0, r: r * 0.97, class: "wr-sparks b" }, g);
+  return { c, g };
+}
+
+/** Royal Awakening: a rune circle opens under the piece, the piece rises and lands hard,
+ *  the board shakes, light rays and a wide ring burst across the board and every piece hops
+ *  as the wave reaches it, then the banner unfurls. One second. */
 function buildBrilliant(tl: Timeline, { board, piece, img, top, low, S, row, col, knock, extra, flag }: Ctx) {
   const topRow = row === 0;
   const peak = topRow ? 1.1 : 1.05;
   const air = topRow ? pinTop(peak) : "-34%";
   const glow = aura(piece, img, "teal");
-  extra.push(glow);
-  const body = [img, glow];
+  const halo = aura(piece, img, "teal halo");
+  extra.push(glow, halo);
+  const body = [img, glow, halo];
   const shadow = el("div", "fx-shadow", low);
-  const circle = magicCircle(low, "teal");
+  const ray = rays(low, 9);
+  const wide = wideRing(low, 7.6);
+  const circle = magicCircle(low, "teal", 2.6);
   const flash = el("div", "fx-floor fx-flash-teal", low);
-  const rise = Array.from({ length: 8 }, () => el("span", "fx-mote teal", top));
-  // The shockwave canvas covers the whole board from any square.
-  const wave = canvas(top, 21);
-  const rings = [svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": 3, class: "fx-ring-c teal" }, wave), svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": 1.5, class: "fx-ring-c white" }, wave)];
-  const trails = Array.from({ length: 16 }, (_, i) => el("span", `fx-mote ${i % 4 === 3 ? "white" : "teal"}`, top));
-  utils.set([flash, glow, ...rise, ...trails, ...rings, circle.c], { opacity: 0 });
-  utils.set(rings, { scale: 0.4 });
-  utils.set(circle.c, { scale: 0.4 });
+  const rise = Array.from({ length: 10 }, () => el("span", "fx-mote teal", top));
+  // A thin front that crosses the whole board from any square, in step with the hops.
+  const wave = canvas(low, 21);
+  const front = svgEl("circle", { cx: 0, cy: 0, r: 1, "stroke-width": 2, class: "fx-ring-c white" }, wave);
+  const trails = Array.from({ length: 18 }, (_, i) => el("span", `fx-mote ${i % 4 === 3 ? "white" : "teal"}`, top));
+  utils.set([flash, glow, halo, ...rise, ...trails, front, circle.c, ray.c, wide.c], { opacity: 0 });
+  utils.set(front, { scale: 0.4 });
+  utils.set(circle.c, { scale: 0.3 });
+  utils.set(wide.c, { scale: 0.15 });
+  utils.set(ray.c, { scale: 0.5 });
   utils.set(shadow, { opacity: 0.5 });
   utils.set(body, { willChange: "transform", transformOrigin: "50% 92%" });
-  unfurl(tl, flag, 780);
+  unfurl(tl, flag, 640);
 
   const IMPACT = 370;
   const MS_PER_SQ = 42;
   tl
-    // Phase 1, magical formation (0-130): the circle draws in and particles rise from it.
-    .add(circle.c, { scale: { to: 1, duration: 150, ease: "outCubic" }, opacity: [{ to: 1, duration: 130 }, { to: 1, duration: 650 }, { to: 0, duration: 200, ease: "inQuad" }] }, 0)
-    .add(circle.outer, { rotate: 110, duration: 980, ease: "linear" }, 0)
-    .add(circle.inner, { rotate: -150, duration: 980, ease: "linear" }, 0)
+    // Phase 1, magical formation (0-150): the rune circle opens and particles rise from it.
+    .add(circle.c, { scale: { to: 1, duration: 160, ease: "outBack(1.4)" }, opacity: [{ to: 1, duration: 120 }, { to: 1, duration: 660 }, { to: 0, duration: 200, ease: "inQuad" }] }, 0)
+    .add(circle.outer, { rotate: 90, duration: 980, ease: "linear" }, 0)
+    .add(circle.inner, { rotate: -120, duration: 980, ease: "linear" }, 0)
     .add(
       rise,
       {
-        x: (_: unknown, i = 0) => Math.cos((i / 8) * Math.PI * 2) * S * 0.38,
-        y: [{ from: S * 0.1, to: -S * 0.75, duration: 420, ease: "outSine" }],
+        x: (_: unknown, i = 0) => Math.cos((i / 10) * Math.PI * 2) * S * 0.9,
+        y: [{ from: S * 0.3 + Math.random() * 2, to: -S * 0.8, duration: 420, ease: "outSine" }],
         scale: [{ from: 0.5, to: 1, duration: 100 }, { to: 0, duration: 320, ease: "inQuad" }],
         opacity: [{ to: 1, duration: 80 }, { to: 0, duration: 340, ease: "inQuad" }],
         duration: 420,
       },
-      stagger(18, { start: 0 }),
+      stagger(16, { start: 0 }),
     )
     // Phase 2, ascension (130-300): the piece rises in a turquoise aura; its shadow stays below.
     .add(body, { translateY: { to: air, duration: 170, ease: "outCubic" }, scale: { to: peak, duration: 170, ease: "outCubic" }, translateX: { to: edgeX(col, peak), duration: 170, ease: "outCubic" } }, 130)
-    .add(glow, { opacity: [{ to: 0.95, duration: 140 }, { to: 0.95, duration: 120 }, { to: 0, duration: 250, ease: "inQuad" }] }, 130)
+    .add([glow, halo], { opacity: [{ to: 1, duration: 140 }, { to: 1, duration: 360 }, { to: 0, duration: 300, ease: "inQuad" }] }, 130)
     .add(shadow, { scale: { to: 0.6, duration: 170, ease: "outCubic" }, opacity: { to: 0.28, duration: 170 } }, 130)
     // Phase 3, impact (300-370): it slams into the circle.
     .add(body, { translateY: { to: "0%", duration: 70, ease: "inQuart" }, scale: { to: 1, duration: 70, ease: "inQuart" }, translateX: { to: "0%", duration: 70, ease: "inQuart" } }, 300)
     .add(shadow, { scale: { to: 1, duration: 70, ease: "inQuart" }, opacity: [{ to: 0.6, duration: 70 }, { to: 0, duration: 300 }] }, 300)
     .add(body, { scaleY: [{ to: 0.96, duration: 60, ease: "outQuad" }, { to: 1, duration: 90, ease: "outQuart" }], scaleX: [{ to: 1.03, duration: 60, ease: "outQuad" }, { to: 1, duration: 90, ease: "outQuart" }] }, IMPACT)
-    .add(flash, { scale: [0.4, 1.8], opacity: [1, 0], duration: 320, ease: "outExpo" }, IMPACT)
-    // Phase 4, shockwave (370-990): the wave crosses the board at a steady speed.
-    .add(rings, { scale: { from: 0.4, to: 10.5, ease: "linear" }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 440, ease: "inQuad" }], duration: 441 }, stagger(30, { start: IMPACT }))
+    .add(flash, { scale: [0.4, 2.2], opacity: [1, 0], duration: 320, ease: "outExpo" }, IMPACT)
+    .add(circle.c, { scale: [{ to: 1.12, duration: 70, ease: "outQuad" }, { to: 1, duration: 160, ease: "outQuad" }] }, IMPACT)
+    // Phase 4, shockwave (370-990): rays and the wide ring burst out, the front crosses the board.
+    .add(ray.c, { scale: { to: 1, duration: 260, ease: "outCubic" }, rotate: { from: -6, to: 8, duration: 610, ease: "linear" }, opacity: [{ to: 1, duration: 90 }, { to: 1, duration: 300 }, { to: 0, duration: 220, ease: "inQuad" }] }, IMPACT)
+    .add(wide.c, { scale: [{ to: 1, duration: 300, ease: "outCubic" }, { to: 1.06, duration: 310, ease: "linear" }], opacity: [{ to: 1, duration: 60 }, { to: 1, duration: 330 }, { to: 0, duration: 220, ease: "inQuad" }] }, IMPACT)
+    .add(front, { scale: { from: 0.4, to: 10.5, ease: "linear" }, opacity: [{ to: 0.9, duration: 1 }, { to: 0, duration: 440, ease: "inQuad" }], duration: 441 }, IMPACT)
     .add(
       trails,
       {
-        x: (_: unknown, i = 0) => Math.cos((i / 16) * Math.PI * 2 + 0.2) * S * utils.random(2.6, 4.2, 2),
-        y: (_: unknown, i = 0) => Math.sin((i / 16) * Math.PI * 2 + 0.2) * S * utils.random(2.6, 4.2, 2),
+        x: (_: unknown, i = 0) => Math.cos((i / 18) * Math.PI * 2 + 0.2) * S * utils.random(2.4, 3.8, 2),
+        y: (_: unknown, i = 0) => Math.sin((i / 18) * Math.PI * 2 + 0.2) * S * utils.random(1.7, 2.8, 2) + S * 0.28,
         scale: [{ from: 0.6, to: 1.2, duration: 80 }, { to: 0, duration: 340, ease: "inQuad" }],
-        opacity: [{ to: 1, duration: 40 }, { to: 1, duration: 200 }, { to: 0, duration: 180 }],
-        duration: 420,
+        opacity: [{ to: 1, duration: 40 }, { to: 1, duration: 220 }, { to: 0, duration: 180 }],
+        duration: 440,
         ease: "outQuad",
       },
       stagger(6, { start: IMPACT + 20, from: "random" }),
@@ -275,19 +337,21 @@ function buildBrilliant(tl: Timeline, { board, piece, img, top, low, S, row, col
   }
 }
 
-/** Rising Power: a blue ring forms, sparks orbit, the piece levitates in a blue aura with
- *  energy spiralling up, then lands with a controlled pulse. One second. */
+/** Rising Power: a blue rune circle forms, sparks orbit, the piece levitates in a blue aura
+ *  with a wisp of energy curling up, then lands with a controlled pulse. One second. */
 function buildGreat(tl: Timeline, { piece, img, top, low, S, row, col, extra, flag }: Ctx) {
   const topRow = row === 0;
   const lift = topRow ? 1.06 : 1;
   const up = topRow ? pinTop(lift) : "-18%";
   const glow = aura(piece, img, "blue");
-  extra.push(glow);
-  const body = [img, glow];
+  const halo = aura(piece, img, "blue halo");
+  extra.push(glow, halo);
+  const body = [img, glow, halo];
   const shadow = el("div", "fx-shadow", low);
-  const ringCv = canvas(low, 3.6);
-  const ring = svgEl("circle", { cx: 0, cy: 0, r: 0.42, "stroke-width": 2, class: "fx-ring-c blue" }, ringCv);
-  const pulse = svgEl("circle", { cx: 0, cy: 0, r: 0.42, "stroke-width": 2.5, class: "fx-ring-c blue" }, ringCv);
+  const circle = magicCircle(low, "blue", 2.2);
+  const floor = el("div", "fx-floor fx-blue", low);
+  const pulseCv = canvas(low, 3.6, "fx-canvas", 0.28);
+  const pulse = svgEl("ellipse", { cx: 0, cy: 0, rx: 0.42, ry: 0.21, "stroke-width": 2.5, class: "fx-ring-c blue" }, pulseCv);
   const disc = el("div", "fx-floor fx-blue", low);
   // Sparks orbiting the piece: they sit on a ring that turns.
   const orbit = el("div", "fx-orbit", top);
@@ -298,42 +362,52 @@ function buildGreat(tl: Timeline, { piece, img, top, low, S, row, col, extra, fl
     m.style.top = `${46 + Math.sin(a) * 44}%`;
     return m;
   });
-  const spiralCv = canvas(top, 1.6);
-  const spirals = [
-    svgEl("path", { d: "M-0.34 0.38 C-0.5 0.15 0.48 0.08 0.32 -0.12 C0.18 -0.32 -0.36 -0.42 -0.18 -0.72", class: "fx-spiral" }, spiralCv),
-    svgEl("path", { d: "M0.34 0.38 C0.5 0.15 -0.48 0.08 -0.32 -0.12 C-0.18 -0.32 0.36 -0.42 0.18 -0.72", class: "fx-spiral" }, spiralCv),
+  // The wisp: a ribbon of energy curling up out of the piece, with a soft glow under it.
+  const wispCv = canvas(top, 3, "fx-canvas fx-wisp", -0.45);
+  const W = "M-0.05 0.55 C-0.2 0.3 0.1 0.15 0.05 -0.05 C0 -0.3 -0.25 -0.35 -0.1 -0.62 C0 -0.8 0.3 -0.85 0.42 -1.05";
+  const W2 = "M0.12 0.5 C0.3 0.25 -0.05 0.05 0.12 -0.15 C0.25 -0.3 0.35 -0.45 0.2 -0.7";
+  const wisps = [
+    svgEl("path", { d: W, class: "fx-spiral glow" }, wispCv),
+    svgEl("path", { d: W, class: "fx-spiral core" }, wispCv),
+    svgEl("path", { d: W2, class: "fx-spiral glow thin" }, wispCv),
+    svgEl("path", { d: W2, class: "fx-spiral core thin" }, wispCv),
   ];
-  const scatter = Array.from({ length: 8 }, () => el("span", "fx-mote blue", top));
-  utils.set([ring, pulse, disc, glow, orbit, ...scatter], { opacity: 0 });
-  utils.set([ring, pulse], { scale: 0.7 });
+  const scatter = Array.from({ length: 10 }, () => el("span", "fx-mote blue", top));
+  utils.set([pulse, disc, glow, halo, floor, orbit, ...scatter, circle.c], { opacity: 0 });
+  utils.set(circle.c, { scale: 0.4 });
+  utils.set(pulse, { scale: 0.8 });
   utils.set(shadow, { opacity: 0.5 });
   utils.set(body, { willChange: "transform", transformOrigin: "50% 92%" });
-  const drawn = createDrawable(spirals);
-  unfurl(tl, flag, 650);
+  const drawn = createDrawable(wisps);
+  unfurl(tl, flag, 600);
 
   tl
-    // Phase 1, energy formation (0-200): a thin ring and orbiting sparks.
-    .add(ring, { scale: { to: 1, duration: 200, ease: "outCubic" }, opacity: [{ to: 1, duration: 200 }, { to: 1, duration: 450 }, { to: 0, duration: 300, ease: "inQuad" }] }, 0)
+    // Phase 1, energy formation (0-200): the rune circle opens and sparks start to orbit.
+    .add(circle.c, { scale: { to: 1, duration: 200, ease: "outCubic" }, opacity: [{ to: 1, duration: 160 }, { to: 1, duration: 600 }, { to: 0, duration: 200, ease: "inQuad" }] }, 0)
+    .add(circle.outer, { rotate: 80, duration: 960, ease: "linear" }, 0)
+    .add(circle.inner, { rotate: -110, duration: 960, ease: "linear" }, 0)
     .add(orbit, { rotate: 300, duration: 900, ease: "linear" }, 0)
     .add(orbit, { opacity: [{ to: 1, duration: 160 }, { to: 1, duration: 340 }, { to: 0, duration: 200 }] }, 0)
     .add(sparks, { scale: [{ from: 0.4, to: 1, duration: 200 }] }, 0)
-    // Phase 2, levitation (200-450): the piece rises in a soft blue aura, energy spirals up, the ring widens.
+    // Phase 2, levitation (200-450): the piece rises in a blue aura and the wisp curls up from it.
     .add(body, { translateY: { to: up, duration: 250, ease: "outCubic" }, ...(topRow ? { scale: { to: lift, duration: 250, ease: "outCubic" }, translateX: { to: edgeX(col, lift), duration: 250, ease: "outCubic" } } : {}) }, 200)
-    .add(glow, { opacity: [{ to: 0.85, duration: 180 }, { to: 0.85, duration: 150 }, { to: 0, duration: 250, ease: "inQuad" }] }, 200)
+    .add([glow, halo], { opacity: [{ to: 1, duration: 160 }, { to: 1, duration: 420 }, { to: 0, duration: 260, ease: "inQuad" }] }, 140)
+    .add(floor, { opacity: [{ to: 0.75, duration: 200 }, { to: 0.75, duration: 300 }, { to: 0, duration: 300 }] }, 100)
     .add(shadow, { scale: { to: 0.7, duration: 250, ease: "outCubic" }, opacity: { to: 0.3, duration: 250 } }, 200)
-    .add(ring, { scale: { to: 1.25, duration: 250, ease: "outSine" } }, 200)
-    .add(drawn, { draw: [{ to: "0 1", duration: 220, ease: "outQuad" }, { to: "1 1", duration: 180, ease: "inQuad" }] }, stagger(40, { start: 200 }))
+    .add(circle.c, { scale: { to: 1.12, duration: 250, ease: "outSine" } }, 200)
+    .add(drawn, { draw: [{ to: "0 1", duration: 260, ease: "outQuad" }, { to: "0 1", duration: 220 }, { to: "1 1", duration: 220, ease: "inQuad" }] }, stagger(30, { start: 200 }))
     // Phase 3, landing (450-650): a smooth descent, then a controlled pulse and sparks at the base.
     .add(body, { translateY: { to: "0%", duration: 180, ease: "inOutCubic" }, ...(topRow ? { scale: { to: 1, duration: 180, ease: "inOutCubic" }, translateX: { to: "0%", duration: 180, ease: "inOutCubic" } } : {}) }, 450)
     .add(shadow, { scale: { to: 1, duration: 180 }, opacity: [{ to: 0.55, duration: 180 }, { to: 0, duration: 250 }] }, 450)
+    .add(circle.c, { scale: { to: 1, duration: 180, ease: "inOutCubic" } }, 450)
     .label("land", 630)
-    .add(pulse, { scale: { from: 0.8, to: 3.4 }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 329, ease: "inQuad" }], duration: 330, ease: "outExpo" }, "land")
+    .add(pulse, { scale: { from: 0.8, to: 3.6 }, opacity: [{ to: 1, duration: 1 }, { to: 0, duration: 329, ease: "inQuad" }], duration: 330, ease: "outExpo" }, "land")
     .add(disc, { scale: [0.5, 1.4], opacity: [0.7, 0], duration: 300, ease: "outCubic" }, "land")
     .add(
       scatter,
       {
-        x: (_: unknown, i = 0) => Math.cos((i / 8) * Math.PI * 2) * S * utils.random(0.5, 0.8, 2),
-        y: (_: unknown, i = 0) => Math.sin((i / 8) * Math.PI * 2) * S * utils.random(0.25, 0.4, 2) + S * 0.32,
+        x: (_: unknown, i = 0) => Math.cos((i / 10) * Math.PI * 2) * S * utils.random(0.6, 0.95, 2),
+        y: (_: unknown, i = 0) => Math.sin((i / 10) * Math.PI * 2) * S * utils.random(0.25, 0.45, 2) + S * 0.32,
         scale: [{ from: 0.5, to: 1, duration: 60 }, { to: 0, duration: 240, ease: "inQuad" }],
         opacity: [{ to: 1, duration: 40 }, { to: 0, duration: 260, ease: "inQuad" }],
         duration: 300,

@@ -954,16 +954,20 @@ export default function App() {
                 </div>
                 <div className="gr-nav" role="group" aria-label="Move navigation">
                   <button onClick={() => goTo(0)} disabled={ply === 0} title="First position (Home)" aria-label="First position">
-                    <Icon name="first" />
+                    <span className="nav-face"><Icon name="first" size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">First</span>
                   </button>
                   <button onClick={() => goTo(ply - 1)} disabled={ply === 0} title="Previous move (←)" aria-label="Previous move">
-                    <Icon name="prev" />
+                    <span className="nav-face"><Icon name="prev" size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">Previous</span>
                   </button>
                   <button onClick={() => goTo(ply + 1)} disabled={ply >= line.length} title="Next move (→)" aria-label="Next move">
-                    <Icon name="next" />
+                    <span className="nav-face"><Icon name="next" size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">Next</span>
                   </button>
                   <button onClick={() => goTo(line.length)} disabled={ply >= line.length} title="Latest position (End)" aria-label="Latest position">
-                    <Icon name="last" />
+                    <span className="nav-face"><Icon name="last" size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">Latest</span>
                   </button>
                   <button
                     onClick={() => playFx(line, ply, review, divergeAt, true)}
@@ -971,10 +975,12 @@ export default function App() {
                     title="Replay the animation"
                     aria-label="Replay animation"
                   >
-                    <Icon name="replay" />
+                    <span className="nav-face"><Icon name="replay" size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">Replay</span>
                   </button>
                   <button className={autoplay ? "on" : ""} onClick={() => setAutoplay(!autoplay)} title={autoplay ? "Pause" : "Play through the game"} aria-label={autoplay ? "Pause autoplay" : "Play through the game"} aria-pressed={autoplay}>
-                    <Icon name={autoplay ? "pause" : "play"} />
+                    <span className="nav-face"><Icon name={autoplay ? "pause" : "auto"} size={22} /></span>
+                    <span className="nav-label" aria-hidden="true">Auto</span>
                   </button>
                 </div>
               </div>
@@ -1001,14 +1007,35 @@ export default function App() {
   );
 }
 
+const CLASS_BLURB: Record<string, string> = {
+  brilliant: "A strong and creative move that significantly improves your position.",
+  great: "A strong move that was hard to find. It keeps you on top.",
+  best: "The engine's top choice in this position.",
+  excellent: "Nearly as good as the best move.",
+  good: "A solid move that keeps the balance.",
+  book: "A known opening move.",
+  forced: "The only legal move.",
+  inaccuracy: "Not a mistake, but there was something better.",
+  mistake: "This gives away part of your advantage.",
+  miss: "There was a strong chance here and it slipped by.",
+  blunder: "This loses a lot. Look at the best move to see why.",
+};
+
 function MoveCard({ move, review, label, mate, pending = false }: { move: MoveRec; review: GameReview["moves"][number] | null; label: string; mate: boolean; pending?: boolean }) {
   const info = review ? CLASS_INFO[review.classification] : null;
   return (
-    <div className="move-card" style={info ? { borderColor: info.color } : undefined}>
+    <div className={`move-card${info ? ` mc-${review!.classification}` : ""}`} style={info ? ({ borderColor: info.color, "--mc": info.color } as React.CSSProperties) : undefined}>
       {info && (
         <ClassIcon c={review!.classification} className="mc-badge" />
       )}
+      {info && ["brilliant", "great"].includes(review!.classification) && (
+        <div className="mc-head">
+          <strong style={{ color: info.color }}>{info.label} move!</strong>
+          <span className="muted small">{label}</span>
+        </div>
+      )}
       <div className="mc-text">
+        {info && CLASS_BLURB[review!.classification] && <div className="mc-blurb">{CLASS_BLURB[review!.classification]}</div>}
         <div className="mc-title">
           <strong>{label}</strong> {info ? <span style={{ color: info.color }}>is {/^[aeiou]/i.test(info.label) ? "an" : "a"} {info.label.toLowerCase()} move</span> : mate ? "delivers checkmate" : null}
           {mate && info ? " · checkmate" : ""}

@@ -2612,13 +2612,18 @@ button.el-line:hover:not(:disabled) {
   inset: -40%;
   background: radial-gradient(closest-side, rgba(255, 255, 255, 0.95), rgba(150, 240, 230, 0.7) 30%, rgba(46, 196, 182, 0.25) 60%, rgba(46, 196, 182, 0) 100%);
 }
-/* A glow in the shape of the piece, behind it (the .piece is its own stacking context). */
+/* A glow in the shape of the piece, behind it (the .piece is its own stacking context).
+   The wrapper blurs; the child carries the piece-shaped mask and the colour. */
 .fx-aura {
   position: absolute;
   inset: -9%;
   z-index: -1;
   pointer-events: none;
   filter: blur(3px);
+}
+.fx-aura-shape {
+  position: absolute;
+  inset: 0;
   -webkit-mask-image: var(--piece);
   mask-image: var(--piece);
   -webkit-mask-size: contain;
@@ -2628,10 +2633,10 @@ button.el-line:hover:not(:disabled) {
   -webkit-mask-position: center;
   mask-position: center;
 }
-.fx-aura.teal {
+.fx-aura.teal .fx-aura-shape {
   background: #7ff0e4;
 }
-.fx-aura.blue {
+.fx-aura.blue .fx-aura-shape {
   background: #8fc0ff;
 }
 /* Magic circle under the destination square. */
@@ -2671,6 +2676,102 @@ button.el-line:hover:not(:disabled) {
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
+.fx-circle .mc-ticks {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 5px;
+  stroke-dasharray: 1 6;
+}
+.fx-circle.teal .mc-ticks {
+  stroke: rgba(170, 250, 240, 0.8);
+}
+.fx-circle.blue .mc-line,
+.fx-circle.blue .mc-glyph {
+  stroke: #9cc8ff;
+  stroke-width: 1.8px;
+}
+.fx-circle.blue .mc-line.thin {
+  stroke-width: 1.1px;
+}
+.fx-circle.blue .mc-runes {
+  stroke: rgba(150, 196, 255, 0.75);
+  stroke-width: 4px;
+  stroke-dasharray: 2 3;
+}
+.fx-circle.blue .mc-ticks {
+  stroke: rgba(180, 214, 255, 0.8);
+}
+/* Light rays and the wide ring of the brilliant shockwave. */
+.fx-rays,
+.fx-wide {
+  will-change: transform, opacity;
+  mix-blend-mode: screen;
+}
+.fx-wide circle {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+.fx-wide .wr-glow {
+  stroke: rgba(70, 230, 210, 0.35);
+  stroke-width: 14px;
+}
+.fx-wide .wr-core {
+  stroke: #b8fff6;
+  stroke-width: 2.5px;
+}
+.fx-wide .wr-sparks {
+  stroke: #e9fffb;
+  stroke-width: 4px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.5 22 0.5 9;
+}
+.fx-wide .wr-sparks.b {
+  stroke: rgba(120, 245, 230, 0.9);
+  stroke-width: 3px;
+  stroke-dasharray: 0.5 13 0.5 31;
+}
+.fx-wisp .fx-spiral.core {
+  stroke: #e6f1ff;
+  stroke-width: 3px;
+}
+.fx-wisp .fx-spiral.glow {
+  stroke: rgba(70, 140, 255, 0.5);
+  stroke-width: 16px;
+}
+.fx-wisp .fx-spiral.thin.core {
+  stroke-width: 1.8px;
+}
+.fx-wisp .fx-spiral.thin.glow {
+  stroke-width: 9px;
+}
+.fx-aura.blue {
+  inset: -12%;
+  filter: blur(4px);
+}
+.fx-aura.teal {
+  inset: -12%;
+}
+.fx-aura.halo {
+  inset: -22%;
+  filter: blur(10px);
+}
+.fx-aura.blue.halo .fx-aura-shape {
+  background: #3d8bff;
+}
+.fx-aura.teal.halo .fx-aura-shape {
+  background: #2fe0cc;
+}
+.fx-circle .mc-halo {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+  stroke-width: 9px;
+}
+.fx-circle.teal .mc-halo {
+  stroke: rgba(80, 240, 222, 0.3);
+}
+.fx-circle.blue .mc-halo {
+  stroke: rgba(80, 150, 255, 0.35);
+}
 
 @media (prefers-reduced-motion: reduce) {
   .board .move-badge,
@@ -2679,5 +2780,297 @@ button.el-line:hover:not(:disabled) {
   }
   .arrow {
     animation: none;
+  }
+}
+
+/* ---------- standing flags for brilliant and great moves ---------- */
+.move-flag {
+  position: absolute;
+  z-index: 20;
+  width: 12.5%;
+  margin-left: -4.2%;
+  margin-top: -9.4%;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.45));
+  animation: flag-in 0.2s ease-out both;
+}
+.move-flag.flag-great {
+  width: 10.5%;
+  margin-left: -2.6%;
+  margin-top: -5.6%;
+}
+.move-flag.on-left {
+  margin-left: -8.3%;
+}
+.move-flag.flag-great.on-left {
+  margin-left: -7.9%;
+}
+.move-flag.top-row {
+  margin-top: 0;
+}
+.move-flag svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+@keyframes flag-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* =====================================================================
+   Gilded review panel (matches the user's mockups): gold-framed tabs and
+   panel, a green Next with a gold rim, a headline move card, a framed
+   active row, and bevelled bronze navigation buttons with labels.
+   ===================================================================== */
+.side {
+  position: relative;
+  border: 1px solid #6e5532;
+  border-radius: 12px;
+  padding: 12px;
+  background: linear-gradient(180deg, rgba(30, 26, 21, 0.96), rgba(20, 18, 15, 0.98));
+  box-shadow: inset 0 0 0 3px #141210, inset 0 0 0 4px rgba(201, 164, 92, 0.35), 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.side::before,
+.side::after {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  pointer-events: none;
+  border-color: #c9a45c;
+  border-style: solid;
+  opacity: 0.85;
+}
+.side::before {
+  top: 5px;
+  left: 5px;
+  border-width: 2px 0 0 2px;
+  border-top-left-radius: 9px;
+}
+.side::after {
+  bottom: 5px;
+  right: 5px;
+  border-width: 0 2px 2px 0;
+  border-bottom-right-radius: 9px;
+}
+
+.tabs {
+  background: transparent;
+  padding: 0;
+  gap: 8px;
+}
+.tabs button {
+  border: 1px solid #3a3329;
+  border-radius: 8px;
+  background: linear-gradient(180deg, #221e19, #171512);
+  font-family: var(--serif);
+  font-size: 17px;
+  padding: 9px 0;
+}
+.tabs button.on {
+  color: #f6e7c4;
+  border: 2px solid #c9a45c;
+  background: linear-gradient(180deg, #3a2b19, #22180d);
+  box-shadow: inset 0 0 0 2px #1a130b, inset 0 0 0 3px rgba(227, 194, 126, 0.45), 0 0 12px rgba(201, 164, 92, 0.25);
+}
+
+.gr-title .link-btn {
+  color: var(--accent-hi);
+  font-weight: 700;
+}
+
+/* Next: green, with a gold rim. */
+.gr-actions .next-btn,
+.gr-actions .next-btn.primary {
+  background: linear-gradient(180deg, #1f9a5c, #0f6b3c);
+  color: #f2fff6;
+  border: 2px solid #c9a45c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+.gr-actions .next-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, #25ad69, #127a45);
+}
+
+/* The move card leads with the class for brilliant and great moves. */
+.move-card {
+  border-left-width: 1px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1b1a17, #141310);
+}
+.move-card.mc-brilliant,
+.move-card.mc-great {
+  border-width: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--mc) 16%, #12110f), #141310 70%);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mc) 25%, transparent), 0 0 18px color-mix(in srgb, var(--mc) 12%, transparent);
+}
+.mc-head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.mc-head strong {
+  font-family: var(--serif);
+  font-size: 19px;
+  line-height: 1.15;
+}
+.mc-blurb {
+  font-size: 13px;
+  color: #cfc5b2;
+  line-height: 1.35;
+}
+.move-card.mc-brilliant .mc-text,
+.move-card.mc-great .mc-text {
+  border-left: 1px solid rgba(255, 255, 255, 0.08);
+  padding-left: 10px;
+}
+.move-card.mc-brilliant .mc-title,
+.move-card.mc-great .mc-title {
+  display: none;
+}
+
+/* The row holding the current move gets a gold frame. */
+.gr-moves .mv-row:has(.mv.active) {
+  background: linear-gradient(90deg, rgba(201, 164, 92, 0.16), rgba(201, 164, 92, 0.05));
+  box-shadow: inset 0 0 0 1.5px #c9a45c;
+  border-radius: 6px;
+}
+.gr-moves .mv-row:has(.mv.active) .mv.active {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Navigation: bevelled bronze plates with chamfered corners, labels underneath. */
+.gr-nav {
+  gap: 8px;
+  padding-top: 4px;
+}
+.gr-nav button,
+.gr-nav button:hover:not(:disabled) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  color: #f3e6c8;
+  min-width: 0;
+}
+.nav-face {
+  --cut: 9px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 50px;
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+  background: linear-gradient(180deg, #f0d495, #9a7036 45%, #5e411d 55%, #c99a55);
+  filter: drop-shadow(0 3px 4px rgba(0, 0, 0, 0.5));
+}
+.nav-face::before,
+.nav-face::after {
+  content: "";
+  position: absolute;
+  clip-path: inherit;
+}
+.nav-face::before {
+  inset: 2px;
+  --cut: 8px;
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+  background: radial-gradient(120% 90% at 50% 0%, #4a3722, #241a10 70%), #241a10;
+}
+.nav-face::after {
+  inset: 5px;
+  --cut: 6px;
+  clip-path: polygon(var(--cut) 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, var(--cut) 100%, 0 calc(100% - var(--cut)), 0 var(--cut));
+  background: linear-gradient(180deg, rgba(255, 226, 170, 0.12), rgba(0, 0, 0, 0) 45%);
+  box-shadow: inset 0 0 0 1px rgba(227, 194, 126, 0.35);
+}
+.nav-face .icon {
+  position: relative;
+  z-index: 1;
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.7));
+}
+.nav-label {
+  font-size: 12px;
+  line-height: 1;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: #1a1815;
+  border: 1px solid #332d25;
+  color: #d9cdb5;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gr-nav button:hover:not(:disabled) .nav-face::before {
+  background: radial-gradient(120% 90% at 50% 0%, #5c452a, #2c2014 70%), #2c2014;
+}
+.gr-nav button:active:not(:disabled) .nav-face {
+  transform: translateY(1px);
+}
+.gr-nav button:disabled {
+  opacity: 0.45;
+}
+.gr-nav button.on .nav-face::before {
+  background: radial-gradient(120% 90% at 50% 0%, #2a8f5a, #0f4f2f 70%), #0f4f2f;
+}
+.gr-nav button.on .nav-label {
+  color: var(--accent-hi);
+  border-color: #6e5532;
+}
+.gr-nav button:focus-visible {
+  outline: none;
+}
+.gr-nav button:focus-visible .nav-face {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 2px;
+}
+@media (max-width: 1000px) and (orientation: portrait) {
+  .side {
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    background: none;
+  }
+  .side::before,
+  .side::after {
+    display: none;
+  }
+  .nav-face {
+    height: 40px;
+    --cut: 7px;
+  }
+  .nav-label {
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+  .layout.review-moves {
+    padding-bottom: 92px;
+  }
+  .move-card.mc-brilliant,
+  .move-card.mc-great {
+    flex-wrap: wrap;
+  }
+}
+.nav-face .icon {
+  width: 24px;
+  height: 24px;
+}
+@media (max-width: 1000px) and (orientation: portrait) {
+  .layout.review-moves .gr-nav {
+    background: var(--bg);
+  }
+  .nav-face .icon {
+    width: 20px;
+    height: 20px;
   }
 }

@@ -6,6 +6,7 @@ const PATHS = {
   last: "M18 5v14M6 6l8 6-8 6z",
   play: "M8 5.5v13l10.5-6.5z",
   pause: "M8 5.5v13M16 5.5v13",
+  auto: "M3.5 5.5v13l10-6.5zM15.5 6h2.6v12h-2.6zM20 6h2.6v12H20z",
   flip: "M7 4v14M7 18l-3-3M7 18l3-3M17 20V6M17 6l-3 3M17 6l3 3",
   bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2h5c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3z",
   line: "M4 17l5-5 4 3 7-8M15 7h5v5",
@@ -22,7 +23,7 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-const FILLED = new Set<IconName>(["prev", "next", "play", "first", "last"]);
+const FILLED = new Set<IconName>(["prev", "next", "play", "first", "last", "auto"]);
 
 export default function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
   const filled = FILLED.has(name);

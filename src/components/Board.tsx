@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Chess, type Square } from "chess.js";
 import { type Classification } from "../lib/review";
 import Badge from "./Badge";
+import { BrilliantFlag, GreatFlag } from "./Flag";
 import { isMoveFx, playMoveFx } from "../lib/moveFx";
 
 export interface Arrow {
@@ -342,7 +343,17 @@ export default function Board({ fen, orientation, lastMove, arrows = [], badge, 
           })}
         </svg>
 
-        {badge && badgeXY && (
+        {badge && badgeXY && (badge.classification === "brilliant" || badge.classification === "great") && (
+          // Brilliant and great moves get a standing flag beside the piece instead of the corner banner.
+          <div
+            key={`${badge.square}-${badge.classification}-${fen}`}
+            className={`move-flag flag-${badge.classification} ${badgeXY.x === 7 ? "on-left" : "on-right"}${badgeXY.y === 0 ? " top-row" : ""}`}
+            style={{ left: `${(badgeXY.x + (badgeXY.x === 7 ? 0 : 1)) * 12.5}%`, top: `${badgeXY.y * 12.5}%` }}
+          >
+            {badge.classification === "brilliant" ? <BrilliantFlag /> : <GreatFlag />}
+          </div>
+        )}
+        {badge && badgeXY && badge.classification !== "brilliant" && badge.classification !== "great" && (
           <div
             key={`${badge.square}-${badge.classification}-${fen}`}
             className={`move-badge badge-${badge.classification}`}
