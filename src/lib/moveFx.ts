@@ -90,7 +90,7 @@ function aura(piece: HTMLElement, img: HTMLElement, cls: string) {
 
 /** The classification banner on the board, hidden until the effect unfurls it. */
 function banner(board: HTMLElement) {
-  return board.querySelector<HTMLElement>(".move-flag > svg") ?? board.querySelector<HTMLElement>(".move-badge > *");
+  return board.querySelector<HTMLElement>(".move-flag .flag-unfurl") ?? board.querySelector<HTMLElement>(".move-flag > svg") ?? board.querySelector<HTMLElement>(".move-badge > *");
 }
 
 export function playMoveFx(o: MoveFxOptions): () => void {

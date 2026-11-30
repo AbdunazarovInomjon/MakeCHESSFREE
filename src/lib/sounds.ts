@@ -50,6 +50,79 @@ function knock(c: AudioContext, t: number, freq: number, gain = 0.5, dur = 0.07)
   src.start(t);
 }
 
+let limit: { c: AudioContext; node: AudioNode } | null = null;
+/** One shared limiter so overlapping knocks never clip. */
+function limiter(c: AudioContext) {
+  if (limit?.c === c) return limit.node;
+  const comp = c.createDynamicsCompressor();
+  comp.threshold.value = -9;
+  comp.knee.value = 4;
+  comp.ratio.value = 12;
+  comp.attack.value = 0.001;
+  comp.release.value = 0.08;
+  comp.connect(c.destination);
+  limit = { c, node: comp };
+  return comp;
+}
+
+/** A wooden piece set down on a wooden board: a short noise strike rung through a few
+ *  resonant modes, plus a soft low thud from the board. `pitch` scales every mode, and
+ *  `bright` adds the hard click on top for captures. Original synthesis. */
+function wood(c: AudioContext, t: number, { pitch = 1, gain = 0.8, bright = 0 }: { pitch?: number; gain?: number; bright?: number } = {}) {
+  const out = c.createGain();
+  out.gain.value = gain * 4;
+  out.connect(limiter(c));
+  // The strike: a few milliseconds of noise.
+  const len = Math.floor(c.sampleRate * 0.012);
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+  const modes: [number, number, number][] = [
+    // frequency, Q, level
+    [420, 9, 1],
+    [1180, 14, 0.7],
+    [2350, 18, 0.35],
+    [3700, 20, 0.18],
+  ];
+  for (const [f, q, lv] of modes) {
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const bp = c.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = f * pitch;
+    bp.Q.value = q;
+    const g = c.createGain();
+    g.gain.setValueAtTime(lv * 6, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.09 + 18 / f);
+    src.connect(bp).connect(g).connect(out);
+    src.start(t);
+  }
+  // The board's thud.
+  const o = c.createOscillator();
+  o.type = "sine";
+  o.frequency.setValueAtTime(150 * pitch, t);
+  o.frequency.exponentialRampToValueAtTime(70 * pitch, t + 0.06);
+  const og = c.createGain();
+  og.gain.setValueAtTime(0.0001, t);
+  og.gain.exponentialRampToValueAtTime(0.12, t + 0.004);
+  og.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+  o.connect(og).connect(out);
+  o.start(t);
+  o.stop(t + 0.1);
+  if (bright > 0) {
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const hp = c.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 2500;
+    const g = c.createGain();
+    g.gain.setValueAtTime(bright * 1.4, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+    src.connect(hp).connect(g).connect(out);
+    src.start(t);
+  }
+}
+
 function tone(c: AudioContext, t: number, freq: number, dur: number, type: OscillatorType = "sine", gain = 0.15) {
   const o = c.createOscillator();
   o.type = type;
@@ -64,22 +137,43 @@ function tone(c: AudioContext, t: number, freq: number, dur: number, type: Oscil
 }
 
 export const sounds = {
+  /** A piece set down. */
   move() {
     const c = ac();
-    if (c) knock(c, c.currentTime, 900, 0.9);
+    if (c) wood(c, c.currentTime, { gain: 1 });
   },
+  /** A harder, brighter knock: the taken piece is struck off. */
   capture() {
     const c = ac();
     if (!c) return;
-    knock(c, c.currentTime, 700, 1);
-    knock(c, c.currentTime + 0.045, 1300, 0.6);
+    const t = c.currentTime;
+    wood(c, t, { pitch: 1.12, gain: 0.95, bright: 0.8 });
+    wood(c, t + 0.028, { pitch: 1.35, gain: 0.35, bright: 0.3 });
   },
+  /** King and rook: two quick placements. */
+  castle() {
+    const c = ac();
+    if (!c) return;
+    const t = c.currentTime;
+    wood(c, t, { gain: 0.7 });
+    wood(c, t + 0.11, { pitch: 0.92, gain: 0.65 });
+  },
+  /** A placement with a short, clear two-note alert. */
   check() {
     const c = ac();
     if (!c) return;
-    knock(c, c.currentTime, 900, 0.8);
-    tone(c, c.currentTime + 0.02, 740, 0.18, "triangle", 0.12);
-    tone(c, c.currentTime + 0.1, 988, 0.22, "triangle", 0.1);
+    const t = c.currentTime;
+    wood(c, t, { gain: 0.75 });
+    tone(c, t + 0.03, 880, 0.14, "triangle", 0.09);
+    tone(c, t + 0.1, 1175, 0.2, "triangle", 0.08);
+  },
+  /** A placement and a rising sparkle. */
+  promote() {
+    const c = ac();
+    if (!c) return;
+    const t = c.currentTime;
+    wood(c, t, { gain: 0.75 });
+    [784, 1047, 1319].forEach((f, k) => tone(c, t + 0.05 + k * 0.05, f, 0.25, "sine", 0.06));
   },
   /** Royal Awakening: a magical charge, a deep impact at 0.37s, a rolling wave, then a chime. */
   brilliant() {

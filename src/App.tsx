@@ -265,7 +265,7 @@ export default function App() {
   );
 
   const playFx = useCallback(
-    (moves: MoveRec[], p: number, rev: GameReview | null, div: number, replay = false) => {
+    (moves: MoveRec[], p: number, rev: GameReview | null, div: number, replay = false, jump = false) => {
       const m = moves[p - 1];
       if (!m) return;
       const st = gameStatus(m.after);
@@ -295,9 +295,12 @@ export default function App() {
         setFx(fxOnRef.current ? { key, kind: cls, square: m.to } : null);
         return;
       }
-      if (cls === "blunder") sounds.blunder();
+      if (jump) sounds.move();
+      else if (cls === "blunder") sounds.blunder();
       else if (st.check) sounds.check();
+      else if (m.promotion) sounds.promote();
       else if (m.captured) sounds.capture();
+      else if (/^O-O/.test(m.san)) sounds.castle();
       else sounds.move();
       setFx(null);
     },
@@ -311,7 +314,11 @@ export default function App() {
   const goTo = useCallback(
     (p: number) => {
       const clamped = Math.max(0, Math.min(line.length, p));
+      // Stepping forward plays the move's effect. Jumping straight to a move (from the move
+      // list, the graph or Latest) also plays a brilliant or great effect that hasn't been
+      // seen yet. Stepping back never does.
       if (clamped === ply + 1) playFx(line, clamped, review, divergeAt);
+      else if (clamped > 0 && clamped !== ply && clamped !== ply - 1) playFx(line, clamped, review, divergeAt, false, true);
       else setFx(null);
       setPly(clamped);
     },
@@ -945,6 +952,7 @@ export default function App() {
                   review={review}
                   ply={Math.min(ply, divergeAt)}
                   onSelect={(p) => {
+                    if (line === game.moves) return goTo(p);
                     setLine(game.moves);
                     setPly(Math.max(0, Math.min(game.moves.length, p)));
                     setFx(null);

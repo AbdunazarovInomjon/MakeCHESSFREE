@@ -1,7 +1,11 @@
 // Standing classification flags shown beside the piece for Brilliant and Great moves.
 // Original artwork: a gold pole with a teal swallow-tail flag, and a hanging sapphire banner.
 
-export function BrilliantFlag() {
+/** The pole stands at x = 9 (or 55 when mirrored) of the 64-wide art, foot at y = 130. */
+export const BRILLIANT_POLE = { x: 9 / 64, foot: 130 / 132, aspect: 132 / 64 };
+
+export function BrilliantFlag({ mirror = false }: { mirror?: boolean }) {
+  const flip = mirror ? "translate(64 0) scale(-1 1)" : undefined;
   return (
     <svg viewBox="0 0 64 132" className="flag-art" aria-hidden="true">
       <defs>
@@ -16,24 +20,29 @@ export function BrilliantFlag() {
           <stop offset="1" stopColor="#0d5551" />
         </linearGradient>
       </defs>
-      {/* pole and finial */}
-      <rect x="7" y="12" width="4" height="118" rx="2" fill="url(#fl-gold)" />
-      <path d="M9 1 L13 9 L9 14 L5 9 Z" fill="url(#fl-gold)" stroke="#6b4d1b" strokeWidth="0.8" />
-      {/* crossbar with knobs */}
-      <rect x="7" y="14" width="52" height="3.5" rx="1.7" fill="url(#fl-gold)" />
-      <circle cx="60" cy="15.7" r="3" fill="url(#fl-gold)" stroke="#6b4d1b" strokeWidth="0.6" />
-      {/* cloth: waving swallow tail */}
-      <path className="flag-cloth" d="M12 18 H57 C58 40 55 60 58 84 L46 76 L35 96 L24 78 L12 88 C14 64 10 40 12 18 Z" fill="url(#fl-teal)" stroke="#e2bd62" strokeWidth="2.4" strokeLinejoin="round" />
-      <path d="M15 22 H54" stroke="#e2bd62" strokeWidth="1" opacity="0.7" />
-      <text x="35" y="52" textAnchor="middle" fontFamily="Fraunces, Georgia, serif" fontWeight="800" fontSize="25" fill="#f4fffd" stroke="#0a3d3a" strokeWidth="1.2" paintOrder="stroke">
-        !!
-      </text>
-      {/* laurel */}
-      <g fill="none" stroke="#e2bd62" strokeWidth="1.6" strokeLinecap="round">
-        <path d="M24 60 C26 68 31 71 35 71 C39 71 44 68 46 60" />
-        <path d="M26 63 l-3 -1 M28.5 66 l-3 1 M42 66 l3 1 M44.5 63 l3 -1" />
+      <g transform={flip}>
+        {/* pole with a spiked foot planted in the square, finial and crossbar */}
+        <rect x="7" y="12" width="4" height="114" rx="2" fill="url(#fl-gold)" />
+        <path d="M7 125 H11 L9 131 Z" fill="url(#fl-gold)" stroke="#6b4d1b" strokeWidth="0.6" />
+        <path d="M9 1 L13 9 L9 14 L5 9 Z" fill="url(#fl-gold)" stroke="#6b4d1b" strokeWidth="0.8" />
+        <rect x="7" y="14" width="52" height="3.5" rx="1.7" fill="url(#fl-gold)" />
+        <circle cx="60" cy="15.7" r="3" fill="url(#fl-gold)" stroke="#6b4d1b" strokeWidth="0.6" />
       </g>
-      <circle cx="35" cy="72" r="1.8" fill="#e2bd62" />
+      <g className="flag-unfurl">
+        <g transform={flip}>
+          {/* cloth: waving swallow tail */}
+          <path className="flag-cloth" d="M12 18 H57 C58 40 55 60 58 84 L46 76 L35 96 L24 78 L12 88 C14 64 10 40 12 18 Z" fill="url(#fl-teal)" stroke="#e2bd62" strokeWidth="2.4" strokeLinejoin="round" />
+          <path d="M15 22 H54" stroke="#e2bd62" strokeWidth="1" opacity="0.7" />
+          <g fill="none" stroke="#e2bd62" strokeWidth="1.6" strokeLinecap="round">
+            <path d="M24 60 C26 68 31 71 35 71 C39 71 44 68 46 60" />
+            <path d="M26 63 l-3 -1 M28.5 66 l-3 1 M42 66 l3 1 M44.5 63 l3 -1" />
+          </g>
+          <circle cx="35" cy="72" r="1.8" fill="#e2bd62" />
+        </g>
+        <text x={mirror ? 29 : 35} y="52" textAnchor="middle" fontFamily="Fraunces, Georgia, serif" fontWeight="800" fontSize="25" fill="#f4fffd" stroke="#0a3d3a" strokeWidth="1.2" paintOrder="stroke">
+          !!
+        </text>
+      </g>
     </svg>
   );
 }
