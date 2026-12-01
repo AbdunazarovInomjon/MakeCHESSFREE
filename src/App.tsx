@@ -15,13 +15,15 @@ import { isMuted, setMuted, sounds } from "./lib/sounds";
 import { FX_DURATION, isMoveFx } from "./lib/moveFx";
 import Icon from "./components/Icons";
 import SettingsMenu from "./components/SettingsMenu";
+import Puzzles from "./components/Puzzles";
 
 type Tab = "games" | "review" | "coach";
-type View = { name: "analyze" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
+type View = { name: "analyze" } | { name: "puzzles" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
 
 function parseHash(): View {
   const h = window.location.hash.replace(/^#\/?/, "");
   if (h === "home") return { name: "home" };
+  if (h === "puzzles") return { name: "puzzles" };
   if (h === "login") return { name: "login" };
   if (h === "signup") return { name: "signup" };
   const m = h.match(/^report\/([a-f0-9]+)$/);
@@ -673,6 +675,9 @@ export default function App() {
           <a href="#/" className={view.name === "analyze" ? "on" : ""} aria-current={view.name === "analyze" ? "page" : undefined}>
             Analyze
           </a>
+          <a href="#/puzzles" className={view.name === "puzzles" ? "on" : ""} aria-current={view.name === "puzzles" ? "page" : undefined}>
+            Puzzles
+          </a>
           {user && (
             <a href="#/home" className={view.name === "home" || view.name === "report" ? "on" : ""} aria-current={view.name === "home" || view.name === "report" ? "page" : undefined}>
               My home
@@ -734,6 +739,19 @@ export default function App() {
             setUser(u);
             void reloadAccounts();
             go({ name: "home" });
+          }}
+        />
+      ) : view.name === "puzzles" ? (
+        <Puzzles
+          user={DEMO ? null : user}
+          theme={theme}
+          pieceSet={pieceSet}
+          onAnalyze={(f, o) => {
+            go({ name: "analyze" });
+            newBoard(f);
+            setOrientation(o);
+            setTab("review");
+            window.scrollTo(0, 0);
           }}
         />
       ) : view.name === "home" && user ? (
