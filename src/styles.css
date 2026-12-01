@@ -3088,3 +3088,99 @@ button.el-line:hover:not(:disabled) {
   transform-box: fill-box;
   transform-origin: 50% 0%;
 }
+
+/* ---------- Coach Rook's per-move note (top of the analysis) ---------- */
+.coach-note {
+  background: linear-gradient(180deg, rgba(201, 164, 92, 0.1), rgba(201, 164, 92, 0.03));
+  border: 1px solid rgba(201, 164, 92, 0.35);
+  border-radius: var(--radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.cn-avatar {
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  flex: none;
+}
+.cn-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.cn-title strong {
+  font-family: "Fraunces", Georgia, serif;
+  color: var(--accent2);
+}
+.cn-move {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cn-auto {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.cn-more {
+  font-size: 12px;
+}
+.cn-text {
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.cn-text p {
+  margin: 0;
+}
+.cn-text strong {
+  color: var(--accent2);
+}
+.cn-muted {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.cn-ask {
+  align-self: flex-start;
+}
+.cn-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 3px 0;
+}
+.cn-skeleton i {
+  display: block;
+  height: 10px;
+  border-radius: 5px;
+  background: linear-gradient(90deg, var(--panel2) 0%, var(--line) 50%, var(--panel2) 100%);
+  background-size: 200% 100%;
+  animation: cn-shimmer 1.2s linear infinite;
+}
+.cn-skeleton i:nth-child(2) { width: 88%; }
+.cn-skeleton i:nth-child(3) { width: 94%; }
+.cn-skeleton i:nth-child(4) { width: 70%; }
+@keyframes cn-shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cn-skeleton i {
+    animation: none;
+  }
+}
