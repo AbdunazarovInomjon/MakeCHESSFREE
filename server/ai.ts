@@ -30,7 +30,7 @@ export function aiModel(): string | null {
 
 /** Streams the answer through onText and resolves with the full text. */
 export async function streamText(
-  opts: { system: string; messages: Msg[]; maxTokens: number; signal?: AbortSignal },
+  opts: { system: string; messages: Msg[]; maxTokens: number; signal?: AbortSignal; fast?: boolean },
   onText: (t: string) => void,
 ): Promise<string> {
   const p = aiProvider();
@@ -40,7 +40,7 @@ export async function streamText(
 }
 
 async function streamGemini(
-  { system, messages, maxTokens, signal }: { system: string; messages: Msg[]; maxTokens: number; signal?: AbortSignal },
+  { system, messages, maxTokens, signal, fast }: { system: string; messages: Msg[]; maxTokens: number; signal?: AbortSignal; fast?: boolean },
   onText: (t: string) => void,
 ): Promise<string> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(GEMINI_MODEL())}:streamGenerateContent?alt=sse`;
@@ -52,7 +52,10 @@ async function streamGemini(
       systemInstruction: { parts: [{ text: system }] },
       contents: messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
       // Thinking tokens count against maxOutputTokens, so leave room for both.
-      generationConfig: { maxOutputTokens: maxTokens + 2048, thinkingConfig: { thinkingBudget: 1024 } },
+      // "fast" (short per-move notes) skips thinking so the note appears quickly.
+      generationConfig: fast
+        ? { maxOutputTokens: maxTokens, thinkingConfig: { thinkingBudget: 0 } }
+        : { maxOutputTokens: maxTokens + 2048, thinkingConfig: { thinkingBudget: 1024 } },
     }),
   });
   if (!res.ok || !res.body) {
@@ -98,7 +101,7 @@ async function streamGemini(
 }
 
 async function streamClaude(
-  { system, messages, maxTokens }: { system: string; messages: Msg[]; maxTokens: number },
+  { system, messages, maxTokens, fast }: { system: string; messages: Msg[]; maxTokens: number; fast?: boolean },
   onText: (t: string) => void,
 ): Promise<string> {
   try {
@@ -107,7 +110,7 @@ async function streamClaude(
       max_tokens: maxTokens,
       system,
       messages,
-      output_config: { effort: EFFORT() },
+      output_config: { effort: fast ? "low" : EFFORT() },
       // If a safety classifier declines, let the API retry on a suitable fallback model.
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",

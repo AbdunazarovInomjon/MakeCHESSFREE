@@ -5,6 +5,7 @@ import { AuthView, HomeView, ReportView } from "./components/Home";
 import { api, type AppUser, type SavedAccount } from "./lib/api";
 import { summarizeGame } from "./lib/profile";
 import Teacher from "./components/Teacher";
+import CoachNote, { type CoachNoteRequest } from "./components/CoachNote";
 import { ClassIcon } from "./components/Badge";
 import { Avatar, GameSummaryCard, type PlayerInfo } from "./components/ReviewPanel";
 import { fetchAvatar, sourceFromHeaders } from "./lib/avatars";
@@ -569,6 +570,54 @@ export default function App() {
     return parts.filter(Boolean).join("\n");
   };
 
+  // Data for Coach Rook's short note on the current move (null until the engine has it).
+  const coachRequest = ((): CoachNoteRequest | null => {
+    if (!current) return null;
+    const idx = ply - 1;
+    const base: CoachNoteRequest = {
+      fen: current.before,
+      uci: current.uci,
+      moveLabel: moveLabel(current),
+      student: me,
+      recent: movesText(line.slice(Math.max(0, idx - 10), idx)),
+      mate: status.mate || undefined,
+    };
+    const withReview = (r: MoveReview) => ({
+      classification: r.classification,
+      loss: r.loss,
+      sacrifice: r.sacrifice || undefined,
+      ...(r.bestSan && r.bestUci !== current.uci && !["best", "brilliant", "great", "forced"].includes(r.classification)
+        ? { bestSan: r.bestSan, bestLine: r.bestPvSan.slice(0, 6) }
+        : {}),
+    });
+    if (review && idx < divergeAt && curReview) {
+      const after = review.positions[idx + 1];
+      return {
+        ...base,
+        ...withReview(curReview),
+        evalBefore: formatScore(review.positions[idx].score),
+        evalAfter: formatScore(after.score),
+        pvAfterUci: after.pv.slice(0, 6),
+        pvAfterSan: after.pvSan.slice(0, 6),
+      };
+    }
+    if (progress !== null && idx < divergeAt) return null; // a full review is running; wait for it
+    const beforeScore = liveWhiteScore(liveCache.current.get(current.before) ?? null);
+    const afterRes = live && live.fen === fen ? live : (liveCache.current.get(fen) ?? null);
+    if (status.over) return { ...base, ...(curReview ? withReview(curReview) : {}) };
+    if (idx >= divergeAt && !curReview) return null; // your own move is still being classified
+    if (!afterRes || afterRes.depth < Math.min(depth, 12)) return null;
+    const afterScore = liveWhiteScore(afterRes);
+    return {
+      ...base,
+      ...(curReview ? withReview(curReview) : {}),
+      evalBefore: beforeScore ? formatScore(beforeScore) : undefined,
+      evalAfter: afterScore ? formatScore(afterScore) : undefined,
+      pvAfterUci: afterRes.lines[0]?.pv.slice(0, 6),
+      pvAfterSan: afterRes.lines[0] ? pvToSan(fen, afterRes.lines[0].pv, 6) : undefined,
+    };
+  })();
+
   const buildGamePrompt = () => {
     if (!game.moves.length) return null;
     const parts = [gameHeader(), `Full game: ${movesText(game.moves)}`];
@@ -868,6 +917,7 @@ export default function App() {
                     </span>
                   )}
                 </div>
+                <CoachNote moveKey={current ? `${current.before}|${current.uci}` : null} request={coachRequest} onMore={() => setTab("coach")} />
                 {current ? (
                   <MoveCard move={current} review={curReview} label={moveLabel(current)} mate={status.mate} pending={curPending} />
                 ) : (

@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildProfile, quickAdvice, type GameSummaryRec } from "../src/lib/profile";
 import { createStore, type User } from "./db";
+import { moveFacts, pickPrinciples, PRINCIPLES } from "./strategy";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,8 +33,24 @@ How to teach:
 - Say WHY the played move was good or bad, what the better move achieves, and one takeaway the student can reuse in future games.
 - Keep answers short: about 80-160 words unless the student asks for more. Use short paragraphs or a few bullet points. Use **bold** sparingly for key moves.
 - Write moves in standard algebraic notation (e.g. Nf3, exd5, O-O).
-- Be encouraging but honest.`;
+- Be encouraging but honest.
+- Ground your advice in classic chess principles. When one of the principles below fits, use it and credit its author briefly (e.g. "as Capablanca taught").
 
+Classic principles (paraphrased from public-domain books):
+${PRINCIPLES.map((p) => `- ${p.text} (${p.source})`).join("\n")}`;
+
+const NOTE_SYSTEM = `You are Coach Rook, a chess coach inside the Rookwise game-review app. For one move, write a very short note for a club player.
+
+Write exactly 4 lines, no heading, no intro, in this format:
+**What it does:** <one sentence: the idea or threat behind the move, naming squares and pieces>
+**Gained:** <one sentence: what the mover gets (material, tempo, space, king safety, initiative, a better square), or "Nothing much." >
+**Lost:** <one sentence: what it gives up or allows (material, weak squares, time, a missed better move), or "Nothing." >
+**Tip:** <one sentence: the better move if there was one, or a reusable principle; credit the classic author when you use one of the principles provided>
+
+Rules:
+- Each line at most about 22 words. Plain words, standard algebraic notation (Nf3, exd5, O-O).
+- Trust the engine and material facts you are given. Never invent evaluations or claim things the data doesn't support. Don't repeat raw numbers like "+0.35" unless it helps.
+- Talk to the student as "you" if they made the move, otherwise name the side (White/Black).`;
 type Msg = { role: "user" | "assistant"; content: string };
 
 const NO_KEY = "The AI coach needs GEMINI_API_KEY (or ANTHROPIC_API_KEY) set on the server.";
@@ -311,6 +328,80 @@ app.post("/api/teacher", async (req, res) => {
       res.write(`\n\n${msg}`);
       res.end();
     }
+  }
+});
+
+// ---- Per-move coach notes (short, 4 lines) ----
+const NOTE_LIMIT = Number(process.env.COACH_NOTE_RATE_LIMIT || 150);
+const noteHits = new Map<string, number[]>();
+function allowNote(ip: string): boolean {
+  const now = Date.now();
+  const list = (noteHits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
+  if (list.length >= NOTE_LIMIT) return void noteHits.set(ip, list), false;
+  list.push(now);
+  noteHits.set(ip, list);
+  if (noteHits.size > 5000) for (const [k, v] of noteHits) if (!v.some((t) => now - t < WINDOW_MS)) noteHits.delete(k);
+  return true;
+}
+const noteCache = new Map<string, string>();
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+const strList = (v: unknown, n = 10) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, n).map((x) => String(x).slice(0, 8)) : []);
+
+app.post("/api/coach-note", async (req, res) => {
+  if (!aiProvider()) return void res.status(503).type("text/plain").send(NO_KEY);
+  const b = req.body ?? {};
+  const fen = str(b.fen, 120);
+  const uci = str(b.uci, 5);
+  if (!/^[a-h][1-8][a-h][1-8][qrbn]?$/.test(uci) || fen.split(" ").length < 4) return void res.status(400).type("text/plain").send("Bad move.");
+  const classification = str(b.classification, 20);
+  const facts = moveFacts(fen, uci, { classification, sacrifice: b.sacrifice === true, pvAfter: strList(b.pvAfterUci, 8) });
+  if (!facts) return void res.status(400).type("text/plain").send("Illegal move.");
+  const student = b.student === "w" || b.student === "b" ? b.student : null;
+  const bestSan = str(b.bestSan, 10);
+  const key = [fen, uci, classification, bestSan, student ?? ""].join("|");
+  res.setHeader("Content-Type", "text/plain; charset=utf-8");
+  res.setHeader("Cache-Control", "no-cache");
+  res.setHeader("X-Accel-Buffering", "no");
+  const hit = noteCache.get(key);
+  if (hit) return void res.send(hit);
+  if (!allowNote(req.ip ?? "unknown")) return void res.status(429).type("text/plain").send("The coach has written a lot of notes this hour. Try again a bit later.");
+
+  const side = facts.color === "w" ? "White" : "Black";
+  const pawns = (n: number) => `${n > 0 ? "+" : ""}${n}`;
+  const parts = [
+    `Move: ${str(b.moveLabel, 20) || facts.san} played by ${side}${student ? (student === facts.color ? " (the student)" : " (the student's opponent)") : ""}.`,
+    str(b.recent, 600) ? `Recent moves: ${str(b.recent, 600)}` : "",
+    `Position before the move (FEN): ${fen}`,
+    `Game phase: ${facts.phase}.`,
+    `Material for ${side} (pawn units, 1/3/3/5/9): ${facts.materialNow ? `this move changes it by ${pawns(facts.materialNow)}; ` : ""}balance after the move ${pawns(facts.balanceAfter)}${facts.balanceAfterLine !== null && facts.balanceAfterLine !== facts.balanceAfter ? `, and ${pawns(facts.balanceAfterLine)} after the engine's expected continuation` : ""}.`,
+    str(b.evalBefore, 20) && str(b.evalAfter, 20) ? `Stockfish evaluation (White's view): ${str(b.evalBefore, 20)} before, ${str(b.evalAfter, 20)} after.` : str(b.evalAfter, 20) ? `Stockfish evaluation after the move (White's view): ${str(b.evalAfter, 20)}.` : "",
+    classification ? `Rookwise classification: ${classification}${typeof b.loss === "number" ? ` (the mover's winning chances dropped ${Math.max(0, b.loss).toFixed(1)} points)` : ""}.` : "",
+    b.sacrifice === true ? "The move sacrifices material." : "",
+    bestSan ? `Engine's best move instead: ${bestSan}${strList(b.bestLine).length ? ` (line: ${strList(b.bestLine).join(" ")})` : ""}.` : classification ? "This was the engine's top choice (or as good as it)." : "",
+    strList(b.pvAfterSan).length ? `Engine's expected continuation after the move: ${strList(b.pvAfterSan).join(" ")}.` : "",
+    b.mate === true ? "The move delivers checkmate." : "",
+  ];
+  const princ = pickPrinciples(facts);
+  if (princ.length) parts.push(`Classic principles that may apply (use at most one, only if it fits):\n${princ.map((p) => `- ${p.text} (${p.source})`).join("\n")}`);
+  parts.push("Write the 4-line note.");
+
+  const ctrl = new AbortController();
+  res.on("close", () => ctrl.abort());
+  try {
+    const text = await streamText({ system: NOTE_SYSTEM, messages: [{ role: "user", content: parts.filter(Boolean).join("\n") }], maxTokens: 400, signal: ctrl.signal, fast: true }, (t) => {
+      if (!ctrl.signal.aborted) res.write(t);
+    });
+    if (text.trim()) {
+      noteCache.set(key, text);
+      if (noteCache.size > 3000) noteCache.delete(noteCache.keys().next().value!);
+    } else if (!ctrl.signal.aborted) res.write("(The coach had nothing to say about this move.)");
+    res.end();
+  } catch (err) {
+    if (ctrl.signal.aborted) return;
+    console.error("coach-note error:", err);
+    const msg = err instanceof AiError ? err.message : "The coach hit an unexpected error.";
+    if (!res.headersSent) res.status(502).type("text/plain").send(msg);
+    else res.end(`\n${msg}`);
   }
 });
 
