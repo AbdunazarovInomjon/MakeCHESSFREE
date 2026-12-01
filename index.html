@@ -167,7 +167,8 @@
         var loaderText = document.getElementById("sl-text");
 
         var TITLE_MS = 1000;        // "Welcome to Rookwise" shows for one second, then fades away
-        var MAX_VIDEO_MS = 9000;    // if the video stalls on a slow line, stop waiting for it
+        var MAX_BUFFER_MS = 6000;   // keep the title up at most this long while the video buffers
+        var STALL_MS = 5000;        // give up on the video only if it stops advancing this long
 
         var t0 = Date.now(), videoDone = false, serverUp = false, appUp = false, left = false;
 
@@ -176,7 +177,17 @@
         var px = Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1);
         var big = px >= 1600 && !conn.saveData && !/(^|-)2g|3g/.test(conn.effectiveType || "");
         video.poster = "/intro/poster.jpg";
-        video.src = big ? "/intro/intro-1080.mp4" : "/intro/intro-720.mp4";
+        // Stream the video from a CDN (the free server is slow to send big files right after it wakes),
+        // falling back to the copy on our own server.
+        var file = big ? "intro-1080.mp4" : "intro-720.mp4";
+        var CDN = "https://cdn.jsdelivr.net/gh/AbdunazarovInomjon/MakeCHESSFREE@d37e46a1f9a6d5fffd0e3499a7cbb902cc7e62dd/public/intro/";
+        var usedFallback = false;
+        video.src = CDN + file;
+        video.addEventListener("error", function () {
+          if (usedFallback) { setTimeout(finishVideo, 800); return; }
+          usedFallback = true; video.src = "/intro/" + file; video.load();
+          if (started) playIt();
+        });
 
         // Wake the server straight away. If it is still starting once the intro is over,
         // the knight loader sits in the corner until it answers.
@@ -214,15 +225,34 @@
         function check() { if (videoDone && appUp) leave(); }
         function finishVideo() { if (!videoDone) { videoDone = true; check(); } }
 
-        function startVideo() {
-          intro.classList.add("title-out");
-          setTimeout(function () {
-            intro.classList.add("playing");
-            var p = video.play && video.play();
-            if (p && p.catch) p.catch(function () { setTimeout(finishVideo, 1200); });
-          }, 300);
-          setTimeout(finishVideo, MAX_VIDEO_MS);
+        var started = false, lastT = -1, lastMove = 0;
+        function playIt() {
+          var p = video.play && video.play();
+          if (p && p.catch) p.catch(function (e) {
+            // autoplay refused (e.g. battery saver): go straight in; a load error is handled by the fallback
+            if (e && e.name === "NotAllowedError") setTimeout(finishVideo, 600);
+          });
         }
+        function startVideo() {
+          if (started) return;
+          started = true;
+          intro.classList.add("title-out");
+          setTimeout(function () { intro.classList.add("playing"); playIt(); }, 300);
+          lastMove = Date.now();
+          // watchdog: let the whole video play however long buffering takes, but not if it is truly stuck
+          (function watch() {
+            if (videoDone) return;
+            if (video.currentTime !== lastT) { lastT = video.currentTime; lastMove = Date.now(); }
+            if (Date.now() - lastMove > STALL_MS) { finishVideo(); return; }
+            setTimeout(watch, 250);
+          })();
+        }
+        // Start once the title has had its second and enough video is buffered to play through.
+        var titleDone = false, buffered = false;
+        function maybeStart() { if (titleDone && buffered) startVideo(); }
+        video.addEventListener("canplaythrough", function () { buffered = true; maybeStart(); });
+        setTimeout(function () { titleDone = true; maybeStart(); }, TITLE_MS);
+        setTimeout(startVideo, TITLE_MS + MAX_BUFFER_MS);
 
         // Feed the blurred background (only drawn when it is visible, on tall screens).
         var bg = document.getElementById("intro-bg"), bgx = bg.getContext && bg.getContext("2d");
@@ -237,8 +267,6 @@
         window.addEventListener("rookwise:ready", function () { appUp = true; check(); });
         if (window.__rookwiseReady) appUp = true;
         video.addEventListener("ended", finishVideo);
-        video.addEventListener("error", function () { setTimeout(finishVideo, 1500); });
-        setTimeout(startVideo, TITLE_MS);
 
         sound.addEventListener("click", function () {
           video.muted = !video.muted;
