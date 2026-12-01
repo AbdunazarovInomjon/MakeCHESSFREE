@@ -10,10 +10,12 @@ interface Props {
   setAnimations: (v: boolean) => void;
   muted: boolean;
   setMuted: (m: boolean) => void;
+  bestTiming: "after" | "before";
+  setBestTiming: (t: "after" | "before") => void;
 }
 
 /** Board, piece and sound settings behind one gear button. */
-export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, animations, setAnimations, muted, setMuted }: Props) {
+export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, animations, setAnimations, muted, setMuted, bestTiming, setBestTiming }: Props) {
   const [open, setOpen] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
@@ -62,6 +64,13 @@ export default function SettingsMenu({ theme, setTheme, pieceSet, setPieceSet, a
             <select value={pieceSet} onChange={(e) => setPieceSet(e.target.value)}>
               <option value="carved">Carved</option>
               <option value="cburnett">Classic</option>
+            </select>
+          </label>
+          <label>
+            Best move
+            <select value={bestTiming} onChange={(e) => setBestTiming(e.target.value as "after" | "before")}>
+              <option value="after">After I move</option>
+              <option value="before">Before I move</option>
             </select>
           </label>
           <button className="sound-toggle" aria-pressed={animations} onClick={() => setAnimations(!animations)}>

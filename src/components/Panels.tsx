@@ -66,6 +66,50 @@ export function FigurineSan({ san, color }: { san: string; color: "w" | "b" }) {
   );
 }
 
+/** One of your own tries, shown as a sub-line right below the main-line move it replaces. */
+export interface SubLine {
+  id: number;
+  /** Index (in the main line) of the move this sub-line replaces. */
+  at: number;
+  moves: MoveRec[];
+  /** Index into `moves` of the current move, or -1. */
+  activeIdx: number;
+  classify: (i: number) => GameReview["moves"][number] | undefined;
+  onSelect: (i: number) => void;
+  onRemove: () => void;
+}
+
+function SubLineRow({ sl }: { sl: SubLine }) {
+  return (
+    <div className="sub-line" role="group" aria-label="Your line">
+      {sl.moves.map((m, i) => {
+        const n = m.before.split(" ")[5] ?? "1";
+        const num = m.color === "w" ? `${n}.` : i === 0 ? `${n}...` : "";
+        const r = sl.classify(i);
+        const info = r ? CLASS_INFO[r.classification] : null;
+        return (
+          <button
+            key={i}
+            className={`sl-mv${i === sl.activeIdx ? " active" : ""}`}
+            aria-current={i === sl.activeIdx ? "step" : undefined}
+            aria-label={`${n}${m.color === "w" ? "." : "..."} ${m.san}${info ? `, ${info.label}` : ""}`}
+            onClick={() => sl.onSelect(i)}
+          >
+            {num && <span className="sl-num">{num}</span>}
+            {info && LIST_ICON.has(r!.classification) && <ClassIcon c={r!.classification} className="mv-badge" />}
+            <span className="mv-san" style={info && NOTABLE.has(r!.classification) ? { color: info.color } : undefined}>
+              <FigurineSan san={m.san} color={m.color} />
+            </span>
+          </button>
+        );
+      })}
+      <button className="sl-x" onClick={sl.onRemove} title="Delete this line" aria-label="Delete this line">
+        ×
+      </button>
+    </div>
+  );
+}
+
 export function MoveList({
   moves,
   ply,
@@ -73,7 +117,9 @@ export function MoveList({
   onSelect,
   divergeAt,
   extra,
+  subLines = [],
 }: {
+  subLines?: SubLine[];
   /** Classification of moves outside the reviewed game (your own tries). */
   extra?: (idx: number) => GameReview["moves"][number] | undefined;
   moves: MoveRec[];
@@ -86,12 +132,12 @@ export function MoveList({
   // Keep the current move visible without scrolling the whole page.
   useEffect(() => {
     const el = box.current;
-    const act = el?.querySelector<HTMLElement>(".mv.active");
+    const act = el?.querySelector<HTMLElement>(".mv.active, .sl-mv.active");
     if (!el || !act) return;
     const top = act.offsetTop;
     if (top < el.scrollTop + 4) el.scrollTop = Math.max(0, top - 30);
     else if (top + act.offsetHeight > el.scrollTop + el.clientHeight - 4) el.scrollTop = top + act.offsetHeight - el.clientHeight + 30;
-  }, [ply, moves.length]);
+  }, [ply, moves.length, subLines.map((s) => `${s.id}:${s.activeIdx}:${s.moves.length}`).join()]);
   const rows = [];
   const startBlack = moves[0]?.color === "b";
   const offset = startBlack ? 1 : 0;
@@ -123,7 +169,10 @@ export function MoveList({
         {cells}
       </div>,
     );
+    for (const sl of subLines) if (sl.at === i - offset || sl.at === i + 1 - offset) rows.push(<SubLineRow key={`sl${sl.id}`} sl={sl} />);
   }
+  // A line that continues past the end of the game goes at the bottom.
+  for (const sl of subLines) if (sl.at >= moves.length) rows.push(<SubLineRow key={`sl${sl.id}`} sl={sl} />);
   return <div className="move-list" ref={box}>{rows.length ? rows : <p className="muted">No moves yet. Import a game or make a move on the board.</p>}</div>;
 }
 
