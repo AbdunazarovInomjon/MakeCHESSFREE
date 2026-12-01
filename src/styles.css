@@ -3088,3 +3088,179 @@ button.el-line:hover:not(:disabled) {
   transform-box: fill-box;
   transform-origin: 50% 0%;
 }
+
+/* ---------- puzzles ---------- */
+.page.puzzles-page {
+  max-width: 1280px;
+}
+.puzzles-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 360px);
+  gap: 18px;
+  align-items: start;
+}
+.puzzle-board {
+  width: 100%;
+  max-width: max(320px, min(760px, calc(100vh - 120px)));
+  margin: 0 auto;
+}
+.puzzle-panel {
+  margin-top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.puzzle-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+}
+.puzzle-rating {
+  font-family: Fraunces, Georgia, serif;
+  font-size: 40px;
+  line-height: 1.05;
+  color: var(--accent2);
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.puzzle-rating .delta {
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 15px;
+  font-weight: 600;
+}
+.delta.up {
+  color: var(--good);
+}
+.delta.down {
+  color: var(--bad);
+}
+.puzzle-meta {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+}
+.puzzle-meta b {
+  font-size: 20px;
+}
+.puzzle-msg {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+}
+.puzzle-msg.good {
+  border-color: rgba(72, 178, 107, 0.5);
+  background: rgba(72, 178, 107, 0.12);
+}
+.puzzle-msg.bad {
+  border-color: rgba(207, 47, 62, 0.5);
+  background: rgba(207, 47, 62, 0.12);
+}
+.turn-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+}
+.turn-dot.w {
+  background: #f4efe4;
+}
+.turn-dot.b {
+  background: #1a1714;
+}
+.puzzle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.puzzle-actions button {
+  flex: 1 1 auto;
+}
+.puzzle-themes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.puzzle-themes .chip {
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel2);
+  font-size: 12px;
+}
+.puzzle-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.hdot {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+.hdot.ok {
+  background: var(--good);
+}
+.hdot.no {
+  background: var(--bad);
+}
+.puzzle-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+.puzzle-settings {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.puzzle-settings label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+.puzzle-settings select,
+.puzzle-settings input[type="number"] {
+  background: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 9px;
+}
+.puzzle-settings input[type="range"] {
+  accent-color: var(--accent);
+}
+.puzzle-settings p {
+  margin: 0;
+}
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent2);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.rating-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rating-form input {
+  width: 90px;
+}
+@media (max-width: 900px) {
+  .puzzles-layout {
+    grid-template-columns: 1fr;
+  }
+}
