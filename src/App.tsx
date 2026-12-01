@@ -17,6 +17,14 @@ import Icon from "./components/Icons";
 import SettingsMenu from "./components/SettingsMenu";
 
 type Tab = "games" | "review" | "coach";
+type BestTiming = "after" | "before";
+
+/** How many leading moves of `l` follow the game's main line. */
+function divergence(l: MoveRec[], main: MoveRec[]) {
+  let i = 0;
+  while (i < l.length && i < main.length && l[i].uci === main[i].uci) i++;
+  return i;
+}
 type View = { name: "analyze" } | { name: "home" } | { name: "login" } | { name: "signup" } | { name: "report"; id: string };
 
 function parseHash(): View {
@@ -104,11 +112,16 @@ export default function App() {
   const [progress, setProgress] = useState<number | null>(null);
   const [live, setLive] = useState<EngineResult | null>(null);
   const [showBest, setShowBest] = useState(() => load("rookwise.showBest2", false));
-  const [depth, setDepth] = useState(() => load("rookwise.depth", 14));
+  // Default depth is 18 (a new storage key so the old default of 14 doesn't stick).
+  const [depth, setDepth] = useState(() => load("rookwise.depth18", 18));
+  // When the engine's best move is revealed: only after you move (default), or before.
+  const [bestTiming, setBestTiming] = useState<BestTiming>(() => load("rookwise.bestTiming", "after"));
+  // Your own tries, kept as separate sub-lines under the game's main line. Each is a full path.
+  const [vars, setVars] = useState<MoveRec[][]>([]);
   const [flavor, setFlavor] = useState<EngineFlavor>(() => load("rookwise.flavor", "lite"));
   const [engineNote, setEngineNote] = useState("");
   const [hintFen, setHintFen] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ fens: string[]; ucis: string[]; sans: string[]; idx: number } | null>(null);
+  const [preview, setPreview] = useState<{ fens: string[]; ucis: string[]; sans: string[]; idx: number; label: string } | null>(null);
   const [theme, setTheme] = useState(() => load("rookwise.theme2", "vintage"));
   const [pieceSet, setPieceSet] = useState(() => load("rookwise.pieces", "carved"));
   const [muted, setMutedState] = useState(isMuted());
@@ -173,16 +186,13 @@ export default function App() {
 
   useEffect(() => save("rookwise.showBest2", showBest), [showBest]);
   useEffect(() => save("rookwise.flavor", flavor), [flavor]);
-  useEffect(() => save("rookwise.depth", depth), [depth]);
+  useEffect(() => save("rookwise.depth18", depth), [depth]);
+  useEffect(() => save("rookwise.bestTiming", bestTiming), [bestTiming]);
   useEffect(() => save("rookwise.theme2", theme), [theme]);
   useEffect(() => save("rookwise.pieces", pieceSet), [pieceSet]);
 
   const fen = ply === 0 ? game.startFen : line[ply - 1].after;
-  const divergeAt = useMemo(() => {
-    let i = 0;
-    while (i < line.length && i < game.moves.length && line[i].uci === game.moves[i].uci) i++;
-    return i;
-  }, [line, game]);
+  const divergeAt = useMemo(() => divergence(line, game.moves), [line, game]);
   const inVariation = divergeAt < line.length;
 
   // Live engine analysis of the current position.
@@ -362,13 +372,21 @@ export default function App() {
     if (tab === "review" && stage === "summary") setStage("moves");
     let next: MoveRec[];
     if (line[ply]?.uci === rec.uci) next = line;
+    // Playing the game's own move from the main line takes you back onto it.
+    else if (ply <= divergeAt && game.moves[ply]?.uci === rec.uci) next = game.moves;
     else next = [...line.slice(0, ply), rec];
+    const div = divergence(next, game.moves);
+    // A move off the game's line starts (or extends) a sub-line; the main line stays as it was.
+    if (game.moves.length && div < next.length && next !== line) {
+      setVars((vs) => {
+        const i = vs.findIndex((v) => v === line || (divergence(v, game.moves) === div && v[div]?.uci === next[div].uci));
+        if (i < 0) return [...vs, next];
+        const copy = vs.slice();
+        copy[i] = next;
+        return copy;
+      });
+    }
     setLine(next);
-    const div = (() => {
-      let i = 0;
-      while (i < next.length && i < game.moves.length && next[i].uci === game.moves[i].uci) i++;
-      return i;
-    })();
     playFx(next, ply + 1, review, div);
     setPly(ply + 1);
     return true;
@@ -415,6 +433,7 @@ export default function App() {
       if (!g.moves.length) throw new Error("That PGN has no moves.");
       setLoadError("");
       setGame(g);
+      setVars([]);
       setGameKey(`${g.headers.White}-${g.headers.Black}-${g.headers.Date}-${g.moves.length}-${Date.now()}`);
       setLine(g.moves);
       setPly(0);
@@ -437,12 +456,11 @@ export default function App() {
       const myElo = myColor ? parseInt(g.headers[myColor === "w" ? "WhiteElo" : "BlackElo"] ?? "", 10) : NaN;
       const elo = myElo > 0 ? myElo : elos.length ? Math.round(elos.reduce((a, b) => a + b, 0) / elos.length) : NaN;
       if (elo > 0) {
-        const pick = elo < 1200 ? { f: "lite" as const, d: 12 } : elo < 1800 ? { f: "lite" as const, d: 14 } : elo < 2300 ? { f: "lite" as const, d: 16 } : { f: "full" as const, d: 16 };
+        // Strong players get the full network; depth stays at your setting (18 by default).
+        const pick = { f: elo < 2300 ? ("lite" as const) : ("full" as const), d: depth };
         setFlavor(pick.f);
-        setDepth(pick.d);
-        reviewDepthOverride.current = pick.d;
         pickedFlavor = pick.f;
-        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish Full" : "Stockfish Lite"} at depth ${pick.d}. You can change this in the engine panel.`);
+        setEngineNote(`Rating about ${elo}: using ${pick.f === "full" ? "Stockfish 19 Full" : "Stockfish 19 Lite"} at depth ${pick.d}. You can change this in the engine panel.`);
       } else setEngineNote("");
       setTab("review");
       setStage("summary");
@@ -474,6 +492,7 @@ export default function App() {
     setSaveNote("");
     const g = emptyGame(fenStart);
     setGame(g);
+    setVars([]);
     setGameKey(`empty-${Date.now()}`);
     setLine([]);
     setPly(0);
@@ -496,12 +515,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  function playLine(pv: string[]) {
+  function playLine(pv: string[], from = fen, label = "Engine line") {
     const ucis = pv.slice(0, 10);
     if (!ucis.length) return;
-    const fens = [fen];
+    const fens = [from];
     for (let i = 0; i < ucis.length; i++) fens.push(playUci(fens[i], [ucis[i]]));
-    setPreview({ fens, ucis, sans: pvToSan(fen, ucis, 10), idx: 0 });
+    setPreview({ fens, ucis, sans: pvToSan(from, ucis, 10), idx: 0, label });
+  }
+
+  // Jump to a move of the main line, or of one of your sub-lines.
+  function selectMain(p: number) {
+    if (line === game.moves) return goTo(p);
+    setLine(game.moves);
+    setPly(Math.max(0, Math.min(game.moves.length, p)));
+    setFx(null);
+  }
+  function selectVar(v: MoveRec[], p: number) {
+    if (line === v) return goTo(p);
+    setLine(v);
+    setPly(p);
+    playFx(v, p, review, divergence(v, game.moves), false, true);
+  }
+  function removeVar(v: MoveRec[]) {
+    setVars((vs) => vs.filter((x) => x !== v));
+    if (line === v) {
+      const d = divergence(v, game.moves);
+      setLine(game.moves);
+      setPly(Math.min(ply, d));
+      setFx(null);
+    }
   }
 
   // ---- derived view data ----
@@ -521,7 +563,25 @@ export default function App() {
   if (curReview && current && curReview.bestUci && !["best", "brilliant", "great", "forced", "excellent"].includes(curReview.classification)) {
     arrows.push({ from: curReview.bestUci.slice(0, 2), to: curReview.bestUci.slice(2, 4), color: "#38bdf8", opacity: 0.55 });
   }
-  const showHint = showBest || hintFen === fen;
+  const beforeMode = bestTiming === "before";
+  // "After" mode never shows the side to move what to play, unless you peek at this position.
+  const showHint = beforeMode ? showBest || hintFen === fen : hintFen === fen;
+  const peeking = !beforeMode && hintFen === fen;
+  const showLines = beforeMode || peeking;
+
+  // The best move in the position before the current move, for "after" mode.
+  const prevBest: { san: string; pv: string[]; score: Score | null } | null = (() => {
+    if (!current) return null;
+    const idx = ply - 1;
+    if (review && idx < divergeAt && review.positions[idx]?.pv.length) {
+      const pos = review.positions[idx];
+      return { san: pos.bestSan ?? pvToSan(current.before, pos.pv, 1)[0], pv: pos.pv, score: pos.score };
+    }
+    const r = liveCache.current.get(current.before);
+    if (r?.lines[0]?.pv.length) return { san: pvToSan(current.before, r.lines[0].pv, 1)[0], pv: r.lines[0].pv, score: liveWhiteScore(r) };
+    return null;
+  })();
+  const playedBest = !!prevBest && !!current && prevBest.pv[0] === current.uci;
   if (!preview && showHint && live?.lines[0]?.pv[0] && !status.over) {
     const u = live.lines[0].pv[0];
     arrows.push({ from: u.slice(0, 2), to: u.slice(2, 4), color: "#22c55e", opacity: 0.8 });
@@ -646,7 +706,16 @@ export default function App() {
         </label>
       </div>
       {engineNote && <div className="engine-note">{engineNote}</div>}
+      {!status.over && !showLines && (
+        <div className="el-hidden">
+          <span className="muted">Engine lines stay hidden until you move, so you can find the move yourself.</span>
+          <button type="button" className="link-btn" disabled={!live?.lines[0]} onClick={() => setHintFen(fen)}>
+            Peek
+          </button>
+        </div>
+      )}
       {!status.over &&
+        showLines &&
         live?.lines.map((l) => {
           const s = live.fen.split(" ")[1] === "w" ? l.score : negate(l.score);
           return (
@@ -690,6 +759,11 @@ export default function App() {
               setFxOn(v);
               save("rookwise.fx", v);
               if (!v) setFx((f) => (f && f.kind !== "mate" ? null : f));
+            }}
+            bestTiming={bestTiming}
+            setBestTiming={(t) => {
+              setBestTiming(t);
+              setHintFen(null);
             }}
             muted={muted}
             setMuted={(m) => {
@@ -875,30 +949,62 @@ export default function App() {
                     <div className="mc-text muted">Starting position. Make a move on the board or press Next.</div>
                   </div>
                 )}
-                <div className="tools-row">
-                  <button
-                    className="hint-btn"
-                    disabled={!live?.lines[0] || status.over}
-                    aria-pressed={hintFen === fen}
-                    onClick={() => setHintFen(hintFen === fen ? null : fen)}
-                    title="Show the engine's best move in this position"
-                  >
-                    <Icon name="bulb" /> Best move
-                  </button>
-                  <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
-                    <Icon name="line" /> Show line
-                  </button>
-                  <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)" aria-label="Flip board">
-                    <Icon name="flip" />
-                  </button>
-                  <label className="toggle">
-                    <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
-                  </label>
-                </div>
+                {beforeMode ? (
+                  <div className="tools-row">
+                    <button
+                      className="hint-btn"
+                      disabled={!live?.lines[0] || status.over}
+                      aria-pressed={hintFen === fen}
+                      onClick={() => setHintFen(hintFen === fen ? null : fen)}
+                      title="Show the engine's best move in this position"
+                    >
+                      <Icon name="bulb" /> Best move
+                    </button>
+                    <button className="hint-btn" disabled={!live?.lines[0] || status.over} onClick={() => playLine(live?.lines[0]?.pv ?? [])} title="Play out the engine's best line on the board">
+                      <Icon name="line" /> Show line
+                    </button>
+                    <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)" aria-label="Flip board">
+                      <Icon name="flip" />
+                    </button>
+                    <label className="toggle">
+                      <input type="checkbox" checked={showBest} onChange={(e) => setShowBest(e.target.checked)} /> Always show
+                    </label>
+                  </div>
+                ) : (
+                  <div className="tools-row">
+                    <span className={`best-after${prevBest ? "" : " muted"}`} aria-live="polite">
+                      <Icon name="bulb" />{" "}
+                      {!current ? (
+                        "Best move shows after you move"
+                      ) : !prevBest ? (
+                        "Checking the best move…"
+                      ) : playedBest ? (
+                        <>
+                          <b>{current.san}</b> was best
+                        </>
+                      ) : (
+                        <>
+                          Best was <b>{prevBest.san}</b>
+                        </>
+                      )}
+                    </span>
+                    <button
+                      className="hint-btn"
+                      disabled={!current || !prevBest}
+                      onClick={() => current && prevBest && playLine(prevBest.pv, current.before, playedBest ? "Best line" : `Best line instead of ${current.san}`)}
+                      title="Play out the engine's best line from before this move"
+                    >
+                      <Icon name="line" /> Show line
+                    </button>
+                    <button className="icon-btn" onClick={() => setOrientation((o) => (o === "w" ? "b" : "w"))} title="Flip board (f)" aria-label="Flip board">
+                      <Icon name="flip" />
+                    </button>
+                  </div>
+                )}
               {preview && (
                 <div className="preview-bar">
                   <span>
-                    Engine line:{" "}
+                    {preview.label}:{" "}
                     {preview.sans.map((s, i) => (
                       <b key={i} className={i < preview.idx ? "played" : ""}>
                         {s}{" "}
@@ -909,7 +1015,7 @@ export default function App() {
                 </div>
               )}
 
-              {hintFen === fen && live?.lines[0] && !showBest && (
+              {beforeMode && hintFen === fen && live?.lines[0] && !showBest && (
                 <div className="hint-bar">
                   Best move: <b>{pvToSan(fen, live.lines[0].pv, 1)[0]}</b>{" "}
                   <span className="muted">
@@ -935,19 +1041,35 @@ export default function App() {
                 </div>
                 </div>
                 <div className="gr-scroll">
-                {inVariation && (
-                  <button
-                    className="ghost"
-                    onClick={() => {
-                      setLine(game.moves);
-                      setPly(Math.min(divergeAt, game.moves.length));
-                      setFx(null);
-                    }}
-                  >
-                    <Icon name="back" /> Back to game
+                {inVariation && game.moves.length > 0 && (
+                  <button className="ghost" onClick={() => selectMain(Math.min(divergeAt, game.moves.length))}>
+                    <Icon name="back" /> Back to main line
                   </button>
                 )}
-                <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} extra={varOf} />
+                {game.moves.length > 0 ? (
+                  <MoveList
+                    moves={game.moves}
+                    ply={line === game.moves || ply <= divergeAt ? ply : -1}
+                    review={review}
+                    onSelect={selectMain}
+                    divergeAt={game.moves.length}
+                    subLines={vars.map((v, k) => {
+                      const d = divergence(v, game.moves);
+                      const active = line === v && ply > d;
+                      return {
+                        id: k,
+                        at: d,
+                        moves: v.slice(d),
+                        activeIdx: active ? ply - d - 1 : -1,
+                        classify: (i: number) => varClass[`${v[d + i].before}|${v[d + i].uci}`],
+                        onSelect: (i: number) => selectVar(v, d + i + 1),
+                        onRemove: () => removeVar(v),
+                      };
+                    })}
+                  />
+                ) : (
+                  <MoveList moves={line} ply={ply} review={review} onSelect={goTo} divergeAt={divergeAt} extra={varOf} />
+                )}
                 {review && <EvalGraph
                   review={review}
                   ply={Math.min(ply, divergeAt)}
