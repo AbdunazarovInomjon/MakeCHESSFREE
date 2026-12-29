@@ -3254,6 +3254,9 @@ button.el-line:hover:not(:disabled) {
 @media (prefers-reduced-motion: reduce) {
   .cn-skeleton i {
     animation: none;
+  }
+}
+
 /* ---------- puzzles ---------- */
 .page.puzzles-page {
   max-width: 1280px;
