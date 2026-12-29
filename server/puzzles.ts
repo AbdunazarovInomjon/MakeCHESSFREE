@@ -16,6 +16,7 @@ import {
   updateRating,
   type Difficulty,
 } from "../src/lib/puzzleRating";
+import type { Deps } from "./app";
 import type { Puzzle, PuzzlePool, PuzzleStats, Store, User } from "./db";
 
 const LICHESS = process.env.LICHESS_API ?? "https://lichess.org";
@@ -183,7 +184,7 @@ function publicPuzzle(p: Puzzle) {
   };
 }
 
-export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Promise<void>, currentUser: CurrentUser) {
+export function registerPuzzleRoutes(app: Express, { store, ready, refillPuzzles, background }: Deps, currentUser: CurrentUser) {
   const fail = (res: Response, e: unknown) => {
     console.error(e);
     if (!res.headersSent) res.status(500).json({ error: "Server error. Please try again." });
@@ -192,7 +193,7 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
   // Next puzzle. Guests send their rating and recent results; signed-in users' come from the database.
   app.get("/api/puzzles/next", async (req, res) => {
     try {
-      await storeReady;
+      await ready();
       const user = await currentUser(req);
       const q = req.query as Record<string, string | undefined>;
       const difficulty = isDifficulty(q.difficulty ?? "") ? (q.difficulty as Difficulty) : "normal";
@@ -227,7 +228,7 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
       };
       let p = await tryPick(100);
       if (!p && pools.includes("lichess")) {
-        await refillFromLichess(store, target);
+        await refillPuzzles(target);
         p = await tryPick(150);
       }
       p ??= (await tryPick(300)) ?? (await tryPick(700)) ?? (await tryPick(2000));
@@ -250,9 +251,11 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
       }
       // Keep a little stock near this rating for the next request.
       if (pools.includes("lichess")) {
-        void store.countPuzzles({ userId: base.userId, pool: "lichess", min: target - 150, max: target + 150 }).then((n) => {
-          if (n < 5) void refillFromLichess(store, target);
-        });
+        background(
+          store.countPuzzles({ userId: base.userId, pool: "lichess", min: target - 150, max: target + 150 }).then((n) => {
+            if (n < 5) return refillPuzzles(target);
+          }),
+        );
       }
       res.json({ puzzle: publicPuzzle(p), target, rating: Math.round(rating) });
     } catch (e) {
@@ -262,7 +265,7 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
 
   app.get("/api/puzzles/stats", async (req, res) => {
     try {
-      await storeReady;
+      await ready();
       const user = await currentUser(req);
       if (!user) return void res.status(401).json({ error: "Please sign in." });
       const s = await statsFor(store, user);
@@ -276,7 +279,7 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
   // Set your puzzle rating by hand (or back to your game Elo with { rating: null }).
   app.put("/api/puzzles/stats", async (req, res) => {
     try {
-      await storeReady;
+      await ready();
       const user = await currentUser(req);
       if (!user) return void res.status(401).json({ error: "Please sign in." });
       const s = await statsFor(store, user);
@@ -294,7 +297,7 @@ export function registerPuzzleRoutes(app: Express, store: Store, storeReady: Pro
   // Report a result. Only the first try at each puzzle changes the rating.
   app.post("/api/puzzles/:id/result", async (req, res) => {
     try {
-      await storeReady;
+      await ready();
       const user = await currentUser(req);
       if (!user) return void res.status(401).json({ error: "Please sign in." });
       const p = await store.puzzle(String(req.params.id));

@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rookwise",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-17",
+  "compatibility_flags": ["nodejs_compat"],
+  "build": { "command": "npm run build:cf" },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/engine/stockfish-19-single.wasm"]
+  },
+  // No database_id on purpose: the first deploy creates the database and keeps it linked.
+  "d1_databases": [{ "binding": "DB" }],
+  "durable_objects": { "bindings": [{ "name": "GUARD", "class_name": "Guard" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Guard"] }],
+  // Secrets are set in the Cloudflare dashboard, never here: GEMINI_API_KEY (or ANTHROPIC_API_KEY).
+  "vars": { "NODE_ENV": "production" },
+  "observability": { "enabled": true }
+}

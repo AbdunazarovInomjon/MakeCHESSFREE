@@ -5,3 +5,5 @@ public/engine
 *.log
 data
 .claude/settings.local.json
+.wrangler
+.dev.vars
