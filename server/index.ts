@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { buildProfile, quickAdvice, type GameSummaryRec } from "../src/lib/profile";
 import { createStore, type User } from "./db";
 import { moveFacts, pickPrinciples, PRINCIPLES } from "./strategy";
+import { puzzlesFromGame, registerPuzzleRoutes } from "./puzzles";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -232,6 +233,8 @@ app.post("/api/accounts/:id/analyses", authed(async (req, res, user) => {
   const s = req.body?.summary as GameSummaryRec | undefined;
   if (!s || s.v !== 1 || typeof s.key !== "string" || JSON.stringify(s).length > 20000) return void res.status(400).json({ error: "Bad summary." });
   await store.saveAnalysis(user.id, acc.id, s.key.slice(0, 200), s);
+  // Missed winning shots from this game become puzzles.
+  await store.addPuzzles(puzzlesFromGame(s, user.id)).catch((e) => console.warn("game puzzles:", e));
   res.json({ ok: true });
 }));
 
@@ -404,6 +407,7 @@ app.post("/api/coach-note", async (req, res) => {
     else res.end(`\n${msg}`);
   }
 });
+registerPuzzleRoutes(app, store, storeReady, currentUser);
 
 if (process.env.NODE_ENV === "production") {
   const dist = join(root, "dist");
